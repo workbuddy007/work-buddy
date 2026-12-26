@@ -6237,6 +6237,17 @@ html, body, *, textarea, .review-textarea {
   text-decoration: none;
 }
 
+/* v67 bu 2026-12-26: review readonly/drag, ledger editor delete, dialog keyboard-safe */
+.review-textarea[readonly]{cursor:default}
+.review-card.is-card-armed{outline:2px solid #a8dc8a;outline-offset:2px}
+.record-edit-actions [data-delete-record]{color:#c0392b}
+.category-dialog{max-height:calc(100dvh - 24px);overflow:auto}
+@media (max-height:600px){.category-dialog{margin-top:8px}}
+.ledger-record.is-editing{display:block}
+.record-edit-grid{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:8px;width:100%}
+.record-edit-grid input,.record-edit-grid select{width:100%;min-width:0;box-sizing:border-box}
+.record-edit-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+
 </style>
   </head>
   <body>
@@ -6302,59 +6313,7 @@ html, body, *, textarea, .review-textarea {
     <main id="review-workspace" class="review-workspace" aria-label="复盘" hidden></main>
     <main id="ledger-workspace" class="ledger-workspace" aria-label="记账" hidden></main>
 
-    <script>/* reset-nonplan.js */
-(() => {
-  "use strict";
-
-  if (new URLSearchParams(location.search).get("reset") === "skip") return;
-
-  const RESET_KEY = "slow-growth-reset-nonplan-20261209";
-  if (localStorage.getItem(RESET_KEY)) return;
-
-  const now = Date.now();
-  const states = {
-    "slow-growth-workspace-v2": {
-      version: 2,
-      periods: [
-        { id: "morning", name: "上午", start: "08:00", end: "12:00", updatedAt: now },
-        { id: "afternoon", name: "中午", start: "12:00", end: "18:00", updatedAt: now },
-        { id: "evening", name: "晚上", start: "18:00", end: "23:00", updatedAt: now },
-      ],
-      tasks: [],
-      deletedTasks: {},
-      updatedAt: now,
-    },
-    "slow-growth-diary-workspace-v2": {
-      version: 1,
-      entries: {},
-      updatedAt: now,
-    },
-    "slow-growth-review-workspace-v2": {
-      version: 1,
-      entries: {},
-      cardOrder: ["goal", "result", "analysis", "improvement"],
-      updatedAt: now,
-    },
-    "slow-growth-ledger-workspace-v2": {
-      version: 3,
-      totalSavings: 0,
-      totalSavingsUpdatedAt: now,
-      savingsGoals: [],
-      deletedGoals: {},
-      transactions: [],
-      deletedTransactions: {},
-      incomeCategories: [],
-      updatedAt: now,
-    },
-  };
-
-  Object.entries(states).forEach(([key, value]) => {
-    localStorage.setItem(key, JSON.stringify(value));
-  });
-  localStorage.setItem(RESET_KEY, "prepared");
-})();
-
-</script>
+    <!-- 测试版已移除 reset-nonplan.js（清空数据脚本） -->
     <script>/* app-inline.js */
 (() => {
   "use strict";
@@ -10921,7 +10880,7 @@ html, body, *, textarea, .review-textarea {
       <article class="review-card" data-review-card="${key}">
         <h2>${title}</h2>
         <p class="review-question">${question}</p>
-        <textarea class="review-textarea" data-review-text="${key}" aria-label="${title}">${escapeHtml(value)}</textarea>
+        <textarea class="review-textarea" data-review-text="${key}" aria-label="${title}" readonly>${escapeHtml(value)}</textarea>
       </article>`;
   }
 
@@ -10951,7 +10910,9 @@ html, body, *, textarea, .review-textarea {
   }
 
   function canStartCardDrag(target) {
-    return !target.closest("textarea, input, [contenteditable='true']");
+    // 编辑中（textarea 非 readonly）不拖；只读时整卡可长按拖排序（bu 2026-12-26）
+    const ta = target.closest("textarea");
+    return !(ta && !ta.readOnly) && !target.closest("input, [contenteditable='true']");
   }
 
   function moveReviewCardPlaceholder(drag, clientY) {
@@ -11040,13 +11001,28 @@ html, body, *, textarea, .review-textarea {
       card,
       startY: event.touches[0].clientY,
       active: false,
+      armed: false,
       ghost: null,
       placeholder: null,
     };
+    cardTouchDragState.timer = setTimeout(() => {
+      if (cardTouchDragState) {
+        cardTouchDragState.armed = true;
+        card.classList.add("is-card-armed");
+      }
+    }, 300);
   }, { passive: true });
   reviewWorkspace.addEventListener("touchmove", (event) => {
     if (!cardTouchDragState || event.touches.length !== 1) return;
     const touch = event.touches[0];
+    if (!cardTouchDragState.armed) {
+      // 长按前滑动 = 页面滚动，取消排序
+      if (Math.abs(touch.clientY - cardTouchDragState.startY) > 7) {
+        clearTimeout(cardTouchDragState.timer);
+        cardTouchDragState = null;
+      }
+      return;
+    }
     if (
       !cardTouchDragState.active &&
       Math.abs(touch.clientY - cardTouchDragState.startY) < 7
@@ -11076,6 +11052,8 @@ html, body, *, textarea, .review-textarea {
   reviewWorkspace.addEventListener("touchend", () => {
     if (!cardTouchDragState) return;
     const drag = cardTouchDragState;
+    clearTimeout(drag.timer);
+    drag.card.classList.remove("is-card-armed");
     cardTouchDragState = null;
     finishReviewCardDrag(drag);
   });
@@ -11092,7 +11070,15 @@ html, body, *, textarea, .review-textarea {
 
   reviewWorkspace.addEventListener("click", (event) => {
     const shiftButton = event.target.closest("[data-review-date-shift]");
-    if (shiftButton) switchDate(shiftButton.dataset.reviewDateShift);
+    if (shiftButton) { switchDate(shiftButton.dataset.reviewDateShift); return; }
+    // 点标题/问题才进编辑，点正文不直接编辑（bu 2026-12-26）
+    if (event.target.closest(".review-card h2, .review-question")) {
+      const ta = event.target.closest(".review-card")?.querySelector("[data-review-text]");
+      if (ta) { ta.readOnly = false; ta.focus(); }
+    }
+  });
+  reviewWorkspace.addEventListener("focusout", (event) => {
+    if (event.target.matches?.("[data-review-text]")) event.target.readOnly = true;
   });
 
   document.querySelectorAll("[data-nav-page]").forEach((button) => {
@@ -11316,7 +11302,7 @@ html, body, *, textarea, .review-textarea {
   function autoCategory(note, type) {
     if (type === "income") return "";
     const text = String(note || "");
-    if (/饭|餐|早餐|午餐|晚餐|咖啡|奶茶|水果/.test(text)) return "餐饮";
+    if (/食物|吃的|美食|吃|喝|饭|餐|面|粉|粥|汤|早餐|午餐|晚餐|咖啡|奶茶|水果|零食|外卖|蛋糕|面包/.test(text)) return "餐饮";
     if (/地铁|公交|打车|车费|加油|停车/.test(text)) return "交通";
     if (/买|商场|超市|衣服|鞋|包/.test(text)) return "购物";
     if (/纸巾|洗衣|清洁|日用品|消耗/.test(text)) return "日用";
@@ -11607,6 +11593,7 @@ html, body, *, textarea, .review-textarea {
         <div class="record-edit-actions">
           <button type="button" data-save-record="${record.id}">保存</button>
           <button type="button" data-cancel-record>取消</button>
+          <button type="button" data-delete-record="${record.id}">删除</button>
         </div>
       </article>`;
   }
@@ -11806,6 +11793,17 @@ html, body, *, textarea, .review-textarea {
       render();
       return;
     }
+    const deleteRecordButton = event.target.closest("[data-delete-record]");
+    if (deleteRecordButton) {
+      if (!confirm("删除这条流水？")) return;
+      const id = deleteRecordButton.dataset.deleteRecord;
+      state.transactions = state.transactions.filter((item) => item.id !== id);
+      state.deletedTransactions[id] = Date.now();
+      saveState();
+      editingTransactionId = null;
+      render();
+      return;
+    }
     if (event.target.closest("[data-cancel-record]")) {
       editingTransactionId = null;
       render();
@@ -11820,13 +11818,8 @@ html, body, *, textarea, .review-textarea {
       if (transaction) {
         const amount = parseAmount(row?.querySelector("[data-edit-amount]")?.value);
         if (!amount) {
-          state.transactions = state.transactions.filter(
-            (item) => item.id !== transaction.id,
-          );
-          state.deletedTransactions[transaction.id] = Date.now();
-          saveState();
-          editingTransactionId = null;
-          render();
+          // 金额为空不删除、不保存，留在编辑状态（防误删，bu 2026-12-26）
+          row?.querySelector("[data-edit-amount]")?.focus();
           return;
         }
         transaction.amount = amount;
@@ -15538,7 +15531,7 @@ html, body, *, textarea, .review-textarea {
     ["医疗", /买药|药店|感冒药|退烧|止痛|医院|挂号|体检|看病|牙科|补牙|洗牙|眼镜|口罩|维生素|膏药|门诊|住院/],
     ["学习", /买书|书本|教材|课程|培训|考试|报名费|文具|打印|资料|学费|网课|补习|笔记本|笔芯/],
     ["交通", /坐车|乘车|打车|打的|滴滴|网约车|出租车|公交|巴士|地铁|轻轨|高铁|火车|动车|车票|机票|船票|单车|共享单车|电动车|车费|路费|过路费|高速费|加油|汽油|停车|修车|轮胎|充电桩/],
-    ["餐饮", /吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|外卖|食堂|小吃|买菜|菜市场|饭|餐|粉|粥|汤/],
+    ["餐饮", /食物|吃的东西|吃的|吃喝玩乐|美食|吃|喝|吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|鸡蛋|牛奶|酸奶|饼干|薯片|糖果|巧克力|冰淇淋|雪糕|烧烤|麻辣烫|冒菜|烤肉|寿司|炸鸡|薯条|可乐|雪碧|啤酒|红酒|茶叶|外卖|食堂|小吃|买菜|菜市场|饭|餐|粉|粥|汤/],
     ["居住", /房租|租金|水费|电费|水电|燃气|物业|宽带|住宿|酒店|民宿|房贷/],
     ["娱乐", /电影|游戏|皮肤|演出|会员|门票|演唱会|剧本杀|ktv|唱歌|旅游|景点|密室|桌游/i],
     ["日用", /纸巾|抽纸|洗衣液|洗衣|清洁|日用品|快递费|寄快递|话费|流量包|牙膏|牙刷|洗发水|沐浴露|垃圾袋|洗洁精|超市|便利店/],
