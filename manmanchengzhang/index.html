@@ -6292,6 +6292,9 @@ html, body, *, textarea, .review-textarea {
 /* v73 amount field longer, shifted right (bu 2026-12-26) */
 .entry-main-row{grid-template-columns:minmax(0,1fr) 118px}
 
+/* v74 three entry boxes unified shape (bu 2026-12-26) */
+.entry-note-input,.entry-amount-field,.entry-submit{height:40px;min-height:40px;border-radius:999px;box-sizing:border-box}
+
 </style>
   </head>
   <body>
@@ -11255,6 +11258,8 @@ html, body, *, textarea, .review-textarea {
   let editingTransactionId = null;
   let editingCategory = "";
   let editingAmount = "";
+  let creatingEntry = false;
+  let creatingNote = "";
   let showGoalForm = false;
   let editingGoalId = null;
 
@@ -11678,7 +11683,9 @@ html, body, *, textarea, .review-textarea {
   }
 
   function renderEditSheet() {
-    const record = state.transactions.find((i) => i.id === editingTransactionId);
+    const record = creatingEntry
+      ? { id: "__new__", type: entryType, category: editingCategory, note: creatingNote }
+      : state.transactions.find((i) => i.id === editingTransactionId);
     if (!record) return "";
     const cats = [...new Set([record.category, ...(record.type === "income" ? state.incomeCategories : EXPENSE_CATEGORIES)])].filter(Boolean);
     const keys = ["1","2","3","4","5","6","7","8","9",".","0","⌫"];
@@ -11695,7 +11702,7 @@ html, body, *, textarea, .review-textarea {
           ${keys.map((k) => `<button type="button" data-key="${k}">${k}</button>`).join("")}
         </div>
         <div class="sheet-actions">
-          <button type="button" data-delete-record="${record.id}">删除</button>
+          ${creatingEntry ? "" : `<button type="button" data-delete-record="${record.id}">删除</button>`}
           <button type="button" data-cancel-record>取消</button>
           <button type="button" class="sheet-save" data-save-record="${record.id}">保存</button>
         </div>
@@ -11772,7 +11779,12 @@ html, body, *, textarea, .review-textarea {
     }
 
     if (event.target.closest("[data-commit-entry]")) {
-      commitEntryIfReady();
+      creatingEntry = true;
+      creatingNote = ledgerWorkspace.querySelector("[data-entry-note]")?.value.trim() || "";
+      editingAmount = ledgerWorkspace.querySelector("[data-entry-amount]")?.value.trim() || "";
+      editingCategory = selectedCategory || autoCategory(creatingNote, entryType) ||
+        (entryType === "income" ? state.incomeCategories[0] || "" : "其他");
+      render();
       return;
     }
     if (event.target.closest("[data-add-goal]")) {
@@ -11929,6 +11941,7 @@ html, body, *, textarea, .review-textarea {
       return;
     }
     if (event.target.closest("[data-cancel-record]")) {
+      creatingEntry = false;
       editingTransactionId = null;
       render();
       return;
@@ -11939,7 +11952,17 @@ html, body, *, textarea, .review-textarea {
       const transaction = state.transactions.find(
         (item) => item.id === saveRecordButton.dataset.saveRecord,
       );
-      if (transaction) {
+      if (creatingEntry) {
+        const amount = parseAmount(editingAmount);
+        if (!amount) return;
+        state.transactions.push({
+          id: createId("ledger"), type: entryType, amount,
+          note: row?.querySelector("[data-edit-note]")?.value.trim().slice(0, 120) || "",
+          category: editingCategory || "其他",
+          createdAt: Date.now(), updatedAt: Date.now(),
+        });
+        saveState(); resetEntry(); creatingEntry = false;
+      } else if (transaction) {
         const amount = parseAmount(editingAmount);
         if (!amount) {
           // 金额为空不删除、不保存，留在编辑状态（防误删，bu 2026-12-26）
