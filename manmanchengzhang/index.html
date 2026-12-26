@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v87-ai-fix" />
+    <meta name="app-version" content="v88-doubao" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15156,16 +15156,27 @@ input.entry-note-input{border-radius:999px!important}
     list.scrollTop = list.scrollHeight;
   }
 
-  /* ---------- AI 助手（bu 2026-12-26：「我要的就是ai助手」） ----------
-     bu 自己的模型：腾讯云 TokenPlan，OpenAI 兼容 chat/completions。
+  /* ---------- AI 助手（bu 2026-12-26：「我要的就是ai助手」，改接豆包） ----------
+     火山方舟豆包，OpenAI 兼容 chat/completions；每模型赠 50 万 tokens 免费额度。
+     doubao-seed-1-6-flash 已下线（2026-09-21），官方迁移模型为
+     doubao-seed-2-0-mini-260428（LTS 轻量版），故预填它。
      API Key 只存 bu 本机 localStorage，不硬编码、不上传别处。
      有 Key 走 AI 分类/回复；无 Key 或 AI 失败回退本地规则/原对话。 */
-  const AI_DEFAULTS = { base: "https://api.lkeap.cloud.tencent.com/plan/v3", model: "tc-code-latest", key: "" };
+  const AI_DEFAULTS = { base: "https://ark.cn-beijing.volces.com/api/v3", model: "doubao-seed-2-0-mini-260428", key: "" };
   const AI_STORE = "slowgrowth-ai-settings";
+  // v88 豆包停了自动换回本地：连续失败 2 次本次打开期间直接走本地规则，不卡死、不反复等超时
+  let aiFailStreak = 0;
+  let aiDown = false;
 
   function aiSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem(AI_STORE) || "{}");
+      // v88 迁移：旧腾讯云 TokenPlan 地址/模型/Key 浏览器直连不了，切豆包预填并清旧 Key
+      if (/lkeap\.cloud\.tencent\.com/.test(saved.base || "") || saved.model === "tc-code-latest") {
+        const migrated = { ...AI_DEFAULTS };
+        saveAiSettings(migrated);
+        return migrated;
+      }
       return { ...AI_DEFAULTS, ...saved };
     } catch { return { ...AI_DEFAULTS }; }
   }
@@ -15269,7 +15280,7 @@ input.entry-note-input{border-radius:999px!important}
     const status = msg.match(/AI 接口 (\d+)/)?.[1];
     const detail = msg.match(/AI 详情[:：]\s*(.+)$/)?.[1] || "";
     const tail = detail ? `：${detail}` : "";
-    if (status === "401" || status === "403") return `接口 ${status}，Key 无效/过期或没权限${tail}；请填腾讯云 Token Plan 的 sk-tp- 开头密钥`;
+    if (status === "401" || status === "403") return `接口 ${status}，Key 无效/过期或没权限${tail}；请填火山方舟 ark- 开头的 API Key，并确认已开通该模型`;
     if (status === "404") return `接口 404，地址或模型名不对${tail}`;
     if (status === "429") return `接口 429，额度用完或被限流${tail}`;
     if (status === "400") return `接口 400，请求参数或模型名不被接受${tail}`;
@@ -15299,10 +15310,16 @@ input.entry-note-input{border-radius:999px!important}
     } finally { clearTimeout(timer); }
   }
 
+  function arkExtra(settings) {
+    // 豆包 Seed 默认深度思考很慢，分类任务关掉
+    return /volces\.com/.test(settings.base || "") ? { thinking: { type: "disabled" } } : {};
+  }
+
   async function testAi(settings) {
     const json = await aiFetch(settings, {
       model: settings.model,
       stream: false,
+      ...arkExtra(settings),
       messages: [{ role: "user", content: "只回复：好" }],
     });
     if (!json?.choices?.[0]?.message) throw new Error("AI 回复看不懂");
@@ -15315,6 +15332,7 @@ input.entry-note-input{border-radius:999px!important}
     const json = await aiFetch(s, {
       model: s.model,
       stream: false,
+      ...arkExtra(s),
       messages: [
         { role: "system", content: aiSystemPrompt() },
         { role: "user", content: text },
@@ -15337,8 +15355,11 @@ input.entry-note-input{border-radius:999px!important}
     let fallbackNote = "";
     try {
       item = await askAi(originalText);
+      aiFailStreak = 0;
     } catch (error) {
-      fallbackNote = `AI 没走通（${aiFailReason(error)}），已回退本地。`;
+      aiFailStreak += 1;
+      if (aiFailStreak >= 2) aiDown = true;
+      fallbackNote = `豆包没走通（${aiFailReason(error)}），已回退本地规则。${aiDown ? "连续没走通，已切回原来的本地版，修好 Key 后在齿轮里保存或测试连接可恢复。" : ""}`;
       item = classify(originalText); // AI 失败回退本地规则
       if (!item) {
         // v87：本地命中类目但没金额时，给出明确类目提示，避免误以为「认不出」
@@ -15366,7 +15387,7 @@ input.entry-note-input{border-radius:999px!important}
     try {
       const { result, undo } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
-      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo">撤销</button></p>`;
+      bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo">撤销</button></p>`;
       bubble.querySelector(".assistant-undo").addEventListener("click", async (event) => {
         event.currentTarget.disabled = true;
         try {
@@ -15403,8 +15424,8 @@ input.entry-note-input{border-radius:999px!important}
     box.innerHTML = `
       <label>API 地址<input class="ai-base" type="url" autocomplete="off" value="${esc(s.base)}"></label>
       <label>模型<input class="ai-model" type="text" autocomplete="off" value="${esc(s.model)}"></label>
-      <label>API Key<input class="ai-key" type="password" autocomplete="off" placeholder="${s.key ? "已保存，留空不改" : "填 sk-tp- 开头的 Token Plan 密钥"}"></label>
-      <p style="margin:0;font-size:11px;line-height:1.5;color:#5b7a66">密钥在腾讯云控制台「大模型服务平台 TokenHub → Token Plan → 复制 API Key」获取（sk-tp- 开头），仅存本机。</p>
+      <label>API Key<input class="ai-key" type="password" autocomplete="off" placeholder="${s.key ? "已保存，留空不改" : "填 ark- 开头的火山方舟 API Key"}"></label>
+      <p style="margin:0;font-size:11px;line-height:1.5;color:#5b7a66">豆包开通：火山方舟控制台实名后开通模型服务，在模型广场开通 doubao-seed-2-0-mini-260428（每模型赠 50 万 tokens），务必开「安心体验/免费额度用完即停」，再到 API Key 管理创建 ark- 开头密钥填这里。仅存本机。</p>
       <div class="ai-settings-row">
         <button type="button" class="ai-save">保存</button>
         <button type="button" class="ai-test">测试连接</button>
@@ -15422,6 +15443,7 @@ input.entry-note-input{border-radius:999px!important}
         key: keyInput || cur.key,
       };
       saveAiSettings(next);
+      aiFailStreak = 0; aiDown = false;
       box.querySelector(".ai-key").value = "";
       box.querySelector(".ai-key").placeholder = next.key ? "已保存，留空不改" : "填你的 Key";
       box.querySelector(".ai-status").textContent = next.key ? "AI 已开" : "未填 Key，用本地规则";
@@ -15444,9 +15466,10 @@ input.entry-note-input{border-radius:999px!important}
       status.textContent = "测试中…";
       try {
         await testAi(settings);
-        status.textContent = "连接成功，AI 能用";
+        aiFailStreak = 0; aiDown = false;
+        status.textContent = "连接成功，豆包能用";
       } catch (error) {
-        status.textContent = `连接失败：${aiFailReason(error)}；仍会回退本地`;
+        status.textContent = `连接失败：${aiFailReason(error)}；助手仍用本地规则，不会卡住`;
       } finally {
         testBtn.disabled = false;
       }
@@ -15455,7 +15478,7 @@ input.entry-note-input{border-radius:999px!important}
       const cur = aiSettings();
       saveAiSettings({ ...cur, key: "" });
       box.querySelector(".ai-key").value = "";
-      box.querySelector(".ai-key").placeholder = "填 sk-tp- 开头的 Token Plan 密钥";
+      box.querySelector(".ai-key").placeholder = "填 ark- 开头的火山方舟 API Key";
       box.querySelector(".ai-status").textContent = "未填 Key，用本地规则";
     });
   }
@@ -15471,7 +15494,7 @@ input.entry-note-input{border-radius:999px!important}
     const text = input?.value.trim();
     if (!text) return;
     const panel = event.target.closest(".sprout-panel");
-    if (aiSettings().key && panel) {
+    if (aiSettings().key && panel && !aiDown) {
       event.preventDefault();
       event.stopPropagation();
       input.value = "";
