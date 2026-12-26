@@ -6248,6 +6248,23 @@ html, body, *, textarea, .review-textarea {
 .record-edit-grid input,.record-edit-grid select{width:100%;min-width:0;box-sizing:border-box}
 .record-edit-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
 
+/* v68 shark-style ledger edit sheet + draggable assistant */
+.ledger-sheet-backdrop{position:fixed;inset:0;background:rgba(46,90,66,.28);z-index:1400}
+.ledger-edit-sheet{position:fixed;left:50%;transform:translateX(-50%);bottom:0;width:min(100%,600px);max-height:92dvh;overflow:auto;background:#fff;border-radius:24px 24px 0 0;z-index:1401;padding:10px 18px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -12px 40px rgba(47,80,60,.22)}
+.sheet-grab{width:44px;height:5px;border-radius:99px;background:#d8e6cc;margin:2px auto 10px}
+.sheet-amount-row{display:flex;justify-content:flex-end;align-items:baseline;gap:4px;font-size:34px;color:#2e5a42;padding:4px 2px 10px;border-bottom:1px solid #e6efe0}
+.sheet-cat-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px 4px;padding:14px 0}
+.sheet-cat{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;font-size:12px;color:#557c5c;padding:6px 0;border-radius:14px}
+.sheet-cat.is-active{background:#e7f4d6;color:#2e5a42;font-weight:600}
+.sheet-note{width:100%;box-sizing:border-box;border:1px solid #e0ecd4;border-radius:12px;padding:10px 12px;font-size:16px;margin-bottom:10px}
+.sheet-keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.sheet-keypad button{padding:13px 0;font-size:20px;border:0;border-radius:12px;background:#f4f9ee;color:#2e5a42}
+.sheet-keypad button:active{background:#dff0c8}
+.sheet-actions{display:flex;gap:10px;margin-top:12px}
+.sheet-actions button{flex:1;padding:12px 0;border:0;border-radius:999px;background:#eef6e4;color:#557c5c;font-size:15px}
+.sheet-actions [data-delete-record]{color:#c0392b;background:#fdf0ee}
+.sheet-actions .sheet-save{background:#a8dc8a;color:#2e5a42;font-weight:600}
+
 </style>
   </head>
   <body>
@@ -11149,6 +11166,8 @@ html, body, *, textarea, .review-textarea {
   };
   let recordFilter = "all";
   let editingTransactionId = null;
+  let editingCategory = "";
+  let editingAmount = "";
   let showGoalForm = false;
   let editingGoalId = null;
 
@@ -11541,6 +11560,7 @@ html, body, *, textarea, .review-textarea {
           </div>` : ``}
       </section>
 
+      ${renderEditSheet()}
       <dialog class="category-dialog">
         <div class="category-dialog-head">
           <h2>选择分类</h2>
@@ -11560,7 +11580,6 @@ html, body, *, textarea, .review-textarea {
   }
 
   function renderRecord(record) {
-    if (editingTransactionId === record.id) return renderRecordEditor(record);
     const date = new Date(record.createdAt);
     // 图标已表明分类：中部只留备注 · 时间，不再重复分类文字（bu 2026-12-26）；
     // 备注为空（或与分类同名）时只留时间，不补分类名。
@@ -11577,25 +11596,29 @@ html, body, *, textarea, .review-textarea {
       </article>`;
   }
 
-  function renderRecordEditor(record) {
+  function renderEditSheet() {
+    const record = state.transactions.find((i) => i.id === editingTransactionId);
+    if (!record) return "";
+    const cats = [...new Set([record.category, ...(record.type === "income" ? state.incomeCategories : EXPENSE_CATEGORIES)])].filter(Boolean);
+    const keys = ["1","2","3","4","5","6","7","8","9",".","0","⌫"];
     return `
-      <article class="ledger-record is-editing" data-record-edit="${record.id}">
-        <div class="record-edit-grid">
-          <input type="text" inputmode="decimal" data-edit-amount value="${record.amount}" aria-label="编辑金额">
-          <input type="text" maxlength="120" data-edit-note value="${escapeAttribute(record.note)}" aria-label="编辑备注">
-          <select data-edit-category aria-label="编辑分类">
-            ${[...new Set([record.category, ...(record.type === "income" ? state.incomeCategories : EXPENSE_CATEGORIES)])]
-              .filter(Boolean)
-              .map((category) => `<option value="${escapeAttribute(category)}" ${category === record.category ? "selected" : ""}>${escapeHtml(category)}</option>`)
-              .join("")}
-          </select>
+      <div class="ledger-sheet-backdrop" data-cancel-record></div>
+      <section class="ledger-edit-sheet" data-record-edit="${record.id}" aria-label="编辑流水">
+        <div class="sheet-grab"></div>
+        <div class="sheet-amount-row"><span>¥</span><strong data-edit-amount-display>${escapeHtml(editingAmount || "0")}</strong></div>
+        <div class="sheet-cat-grid">
+          ${cats.map((c) => `<button type="button" class="sheet-cat${c === editingCategory ? " is-active" : ""}" data-edit-cat="${escapeAttribute(c)}">${categoryIcon(c, record.type)}<span>${escapeHtml(c)}</span></button>`).join("")}
         </div>
-        <div class="record-edit-actions">
-          <button type="button" data-save-record="${record.id}">保存</button>
-          <button type="button" data-cancel-record>取消</button>
+        <input class="sheet-note" type="text" maxlength="120" data-edit-note value="${escapeAttribute(record.note)}" aria-label="备注">
+        <div class="sheet-keypad">
+          ${keys.map((k) => `<button type="button" data-key="${k}">${k}</button>`).join("")}
+        </div>
+        <div class="sheet-actions">
           <button type="button" data-delete-record="${record.id}">删除</button>
+          <button type="button" data-cancel-record>取消</button>
+          <button type="button" class="sheet-save" data-save-record="${record.id}">保存</button>
         </div>
-      </article>`;
+      </section>`;
   }
 
   function resetEntry() {
@@ -11784,13 +11807,33 @@ html, body, *, textarea, .review-textarea {
     const editButton = event.target.closest("[data-edit-record]");
     if (editButton) {
       editingTransactionId = editButton.dataset.editRecord;
+      const r = state.transactions.find((i) => i.id === editingTransactionId);
+      editingCategory = r?.category || ""; editingAmount = r ? String(r.amount) : "";
       render();
       return;
     }
     const recordRow = event.target.closest("[data-ledger-id]");
     if (recordRow) {
       editingTransactionId = recordRow.dataset.ledgerId;
+      const r = state.transactions.find((i) => i.id === editingTransactionId);
+      editingCategory = r?.category || ""; editingAmount = r ? String(r.amount) : "";
       render();
+      return;
+    }
+    const catButton = event.target.closest("[data-edit-cat]");
+    if (catButton) {
+      editingCategory = catButton.dataset.editCat;
+      ledgerWorkspace.querySelectorAll("[data-edit-cat]").forEach((n) => n.classList.toggle("is-active", n === catButton));
+      return;
+    }
+    const keyButton = event.target.closest("[data-key]");
+    if (keyButton) {
+      const k = keyButton.dataset.key;
+      if (k === "⌫") editingAmount = editingAmount.slice(0, -1);
+      else if (k === ".") { if (!editingAmount.includes(".")) editingAmount = (editingAmount || "0") + "."; }
+      else if (editingAmount.replace(".", "").length < 10) editingAmount = editingAmount === "0" ? k : editingAmount + k;
+      const d = ledgerWorkspace.querySelector("[data-edit-amount-display]");
+      if (d) d.textContent = editingAmount || "0";
       return;
     }
     const deleteRecordButton = event.target.closest("[data-delete-record]");
@@ -11816,16 +11859,14 @@ html, body, *, textarea, .review-textarea {
         (item) => item.id === saveRecordButton.dataset.saveRecord,
       );
       if (transaction) {
-        const amount = parseAmount(row?.querySelector("[data-edit-amount]")?.value);
+        const amount = parseAmount(editingAmount);
         if (!amount) {
           // 金额为空不删除、不保存，留在编辑状态（防误删，bu 2026-12-26）
-          row?.querySelector("[data-edit-amount]")?.focus();
           return;
         }
         transaction.amount = amount;
         transaction.note = row?.querySelector("[data-edit-note]")?.value.trim().slice(0, 120) || "";
-        transaction.category =
-          row?.querySelector("[data-edit-category]")?.value || transaction.category;
+        transaction.category = editingCategory || transaction.category;
         transaction.updatedAt = Date.now();
         saveState();
       }
@@ -14811,6 +14852,7 @@ html, body, *, textarea, .review-textarea {
     fab?.classList.add("is-panel-open");
     renderMessages();
     bindPanelKeyboard(panel);
+    bindPanelDrag(panel);
   }
 
   function bindPanelKeyboard(node) {
@@ -14827,11 +14869,16 @@ html, body, *, textarea, .review-textarea {
       const vvHeight = viewport?.height || window.innerHeight;
       const vvTop = viewport?.offsetTop || 0;
       if (inset > 24) {
-        // 键盘打开：面板整体收进可视区，输入框贴键盘上方，自己打的字始终可见
-        node.style.top = `${vvTop + 10}px`;
+        // 键盘打开：面板收进可视区（尊重用户拖动位置，只上移不遮输入框）
+        const rect = node.getBoundingClientRect();
+        const maxH = Math.max(240, vvHeight - 20);
+        const h = Math.min(rect.height || maxH, maxH);
+        let top = node.dataset.dragged ? rect.top : vvTop + 10;
+        top = Math.max(vvTop + 8, Math.min(top, vvTop + vvHeight - h - 8));
+        node.style.top = `${top}px`;
         node.style.bottom = "auto";
-        node.style.height = `${Math.max(240, vvHeight - 20)}px`;
-      } else {
+        node.style.height = `${h}px`;
+      } else if (!node.dataset.dragged) {
         node.style.removeProperty("top");
         node.style.removeProperty("bottom");
         node.style.removeProperty("height");
@@ -14875,6 +14922,32 @@ html, body, *, textarea, .review-textarea {
       keyboardCleanup = null;
     };
     sync();
+  }
+
+  function bindPanelDrag(node) {
+    const header = node.querySelector(".sprout-header");
+    if (!header) return;
+    header.style.touchAction = "none";
+    header.style.cursor = "grab";
+    header.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button")) return;
+      const rect = node.getBoundingClientRect();
+      const startX = event.clientX, startY = event.clientY;
+      const origLeft = rect.left, origTop = rect.top;
+      node.dataset.dragged = "1";
+      node.style.left = `${origLeft}px`; node.style.top = `${origTop}px`;
+      node.style.right = "auto"; node.style.bottom = "auto";
+      const move = (e) => {
+        const vv = window.visualViewport;
+        const vw = vv?.width || window.innerWidth, vh = (vv?.height || window.innerHeight) + (vv?.offsetTop || 0);
+        const left = Math.max(4, Math.min(origLeft + e.clientX - startX, vw - node.offsetWidth - 4));
+        const top = Math.max(4, Math.min(origTop + e.clientY - startY, vh - 60));
+        node.style.left = `${left}px`; node.style.top = `${top}px`;
+      };
+      const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
   }
 
   function closePanel() {
