@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v85-tongxun" />
+    <meta name="app-version" content="v86-food-test" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6378,6 +6378,10 @@ input.entry-note-input{border-radius:999px!important}
 .sheet-cat .record-cat-icon{width:44px;height:44px}
 .sheet-cat .record-cat-icon svg{width:24px;height:24px}
 
+/* v86 测试连接按钮 */
+.ai-settings-row .ai-test{background:#fff}
+.ai-settings-row{flex-wrap:wrap}
+
 </style>
   </head>
   <body>
@@ -11497,7 +11501,7 @@ input.entry-note-input{border-radius:999px!important}
   function autoCategory(note, type) {
     if (type === "income") return "";
     const text = String(note || "");
-    if (/食物|吃的|美食|吃|喝|饭|餐|面|粉|粥|汤|早餐|午餐|晚餐|咖啡|奶茶|水果|零食|外卖|蛋糕|面包/.test(text)) return "餐饮";
+    if (/盐焗|白切|烧腊|叉烧|卤味|卤肉|清蒸|红烧|糖醋|蒜蓉|凉拌|干锅|煲仔|砂锅|铁板|串串|关东煮|鸡翅|鸡腿|鸡爪|鸭脖|排骨|牛肉|猪肉|羊肉|牛腩|肥牛|毛肚|鸭血|猪脚|鱼丸|虾仁|海鲜|豆腐|青菜|白菜|土豆|番茄|西红柿|黄瓜|茄子|辣椒|玉米|红薯|香蕉|苹果|葡萄|西瓜|橙子|柠檬|芒果|草莓|鸡|鸭|鱼|虾|蟹|肉|蛋|菜|食物|吃的|美食|吃|喝|饭|餐|面|粉|粥|汤|早餐|午餐|晚餐|咖啡|奶茶|水果|零食|外卖|蛋糕|面包/.test(text)) return "餐饮";
     if (/地铁|公交|打车|车费|加油|停车/.test(text)) return "交通";
     if (/话费|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费/.test(text)) return "通讯";
     if (/买|商场|超市|衣服|鞋|包/.test(text)) return "购物";
@@ -12512,7 +12516,7 @@ input.entry-note-input{border-radius:999px!important}
     if (type === "income") return "收入";
     const text = String(note || "");
     if (
-      /螺蛳粉|米线|粉丝|面条|饭|餐|早餐|午餐|晚餐|夜宵|鸡翅|鸡腿|汉堡|披萨|火锅|烧烤|咖啡|奶茶|椰奶|饮料|水果|零食|蛋糕|外卖|吃的/.test(
+      /盐焗|白切|烧腊|叉烧|卤味|卤肉|清蒸|红烧|糖醋|蒜蓉|凉拌|干锅|煲仔|砂锅|铁板|串串|关东煮|鸡翅|鸡腿|鸡爪|鸭脖|排骨|牛肉|猪肉|羊肉|牛腩|肥牛|毛肚|鸭血|猪脚|鱼丸|虾仁|海鲜|豆腐|青菜|白菜|土豆|番茄|西红柿|黄瓜|茄子|辣椒|玉米|红薯|香蕉|苹果|葡萄|西瓜|橙子|柠檬|芒果|草莓|鸡|鸭|鱼|虾|蟹|肉|蛋|菜|螺蛳粉|米线|粉丝|面条|饭|餐|早餐|午餐|晚餐|夜宵|鸡翅|鸡腿|汉堡|披萨|火锅|烧烤|咖啡|奶茶|椰奶|饮料|水果|零食|蛋糕|外卖|吃的/.test(
         text,
       )
     ) {
@@ -13284,7 +13288,7 @@ input.entry-note-input{border-radius:999px!important}
       .sort((left, right) => right[0].length - left[0].length)[0]?.[1];
     if (EXPENSE_CATEGORIES.includes(remembered)) return remembered;
     if (
-      /螺蛳粉|米线|粉丝|面条|饭|餐|早餐|午餐|晚餐|夜宵|鸡翅|鸡腿|汉堡|披萨|火锅|烧烤|奶茶|咖啡|椰奶|饮料|水果|零食|蛋糕|外卖|吃的/.test(
+      /盐焗|白切|烧腊|叉烧|卤味|卤肉|清蒸|红烧|糖醋|蒜蓉|凉拌|干锅|煲仔|砂锅|铁板|串串|关东煮|鸡翅|鸡腿|鸡爪|鸭脖|排骨|牛肉|猪肉|羊肉|牛腩|肥牛|毛肚|鸭血|猪脚|鱼丸|虾仁|海鲜|豆腐|青菜|白菜|土豆|番茄|西红柿|黄瓜|茄子|辣椒|玉米|红薯|香蕉|苹果|葡萄|西瓜|橙子|柠檬|芒果|草莓|鸡|鸭|鱼|虾|蟹|肉|蛋|菜|螺蛳粉|米线|粉丝|面条|饭|餐|早餐|午餐|晚餐|夜宵|鸡翅|鸡腿|汉堡|披萨|火锅|烧烤|奶茶|咖啡|椰奶|饮料|水果|零食|蛋糕|外卖|吃的/.test(
         text,
       )
     ) {
@@ -14917,7 +14921,7 @@ input.entry-note-input{border-radius:999px!important}
     ["医疗", /买药|药店|感冒药|退烧|止痛|医院|挂号|体检|看病|牙科|补牙|洗牙|眼镜|口罩|维生素|膏药|门诊|住院/],
     ["学习", /买书|书本|教材|课程|培训|考试|报名费|文具|打印|资料|学费|网课|补习|笔记本|笔芯/],
     ["交通", /坐车|乘车|打车|打的|滴滴|网约车|出租车|公交|巴士|地铁|轻轨|高铁|火车|动车|车票|机票|船票|单车|共享单车|电动车|车费|路费|过路费|高速费|加油|汽油|停车|修车|轮胎|充电桩/],
-    ["餐饮", /食物|吃的东西|吃的|吃喝玩乐|美食|吃|喝|吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|鸡蛋|牛奶|酸奶|饼干|薯片|糖果|巧克力|冰淇淋|雪糕|烧烤|麻辣烫|冒菜|烤肉|寿司|炸鸡|薯条|可乐|雪碧|啤酒|红酒|茶叶|外卖|食堂|小吃|买菜|菜市场|饭|餐|粉|粥|汤/],
+    ["餐饮", /盐焗|白切|烧腊|叉烧|卤味|卤肉|清蒸|红烧|糖醋|蒜蓉|凉拌|干锅|煲仔|砂锅|铁板|串串|关东煮|鸡翅|鸡腿|鸡爪|鸭脖|排骨|牛肉|猪肉|羊肉|牛腩|肥牛|毛肚|鸭血|猪脚|鱼丸|虾仁|海鲜|豆腐|青菜|白菜|土豆|番茄|西红柿|黄瓜|茄子|辣椒|玉米|红薯|香蕉|苹果|葡萄|西瓜|橙子|柠檬|芒果|草莓|鸡|鸭|鱼|虾|蟹|肉|蛋|菜|食物|吃的东西|吃的|吃喝玩乐|美食|吃|喝|吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|鸡蛋|牛奶|酸奶|饼干|薯片|糖果|巧克力|冰淇淋|雪糕|烧烤|麻辣烫|冒菜|烤肉|寿司|炸鸡|薯条|可乐|雪碧|啤酒|红酒|茶叶|外卖|食堂|小吃|买菜|菜市场|饭|餐|粉|粥|汤/],
     ["通讯", /话费|流量包|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费|充话费|移动套餐|联通套餐|电信套餐/],
     ["居住", /房租|租金|水费|电费|水电|燃气|物业|住宿|酒店|民宿|房贷/],
     ["娱乐", /电影|游戏|皮肤|演出|会员|门票|演唱会|剧本杀|ktv|唱歌|旅游|景点|密室|桌游/i],
@@ -15132,7 +15136,7 @@ input.entry-note-input{border-radius:999px!important}
     try {
       const { result, undo } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
-      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo">撤销</button></p>`;
+      bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo">撤销</button></p>`;
       bubble.querySelector(".assistant-undo").addEventListener("click", async (event) => {
         event.currentTarget.disabled = true;
         try {
@@ -15224,6 +15228,40 @@ input.entry-note-input{border-radius:999px!important}
     return { chat: reply || "嗯，我在。" };
   }
 
+  function aiFailReason(error) {
+    const msg = String(error?.message || "");
+    if (error?.name === "AbortError" || /abort/i.test(msg)) return "请求超时";
+    const status = msg.match(/AI 接口 (\d+)/)?.[1];
+    if (status === "401" || status === "403") return `接口 ${status}，Key 不对或没权限`;
+    if (status === "404") return "接口 404，地址或模型名不对";
+    if (status === "429") return "接口 429，额度用完或被限流";
+    if (status) return `接口 ${status}`;
+    if (/failed to fetch|network|load failed/i.test(msg)) return "网络不通或被跨域拦截";
+    if (/看不懂/.test(msg)) return "AI 回复看不懂";
+    return "连接失败";
+  }
+
+  async function testAi(settings) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(`${String(settings.base).replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.key}` },
+        body: JSON.stringify({
+          model: settings.model,
+          max_tokens: 8,
+          messages: [{ role: "user", content: "回复：好" }],
+        }),
+      });
+      if (!res.ok) throw new Error(`AI 接口 ${res.status}`);
+      const json = await res.json();
+      if (!json?.choices?.[0]?.message) throw new Error("AI 回复看不懂");
+      return true;
+    } finally { clearTimeout(timer); }
+  }
+
   async function askAi(text) {
     const s = aiSettings();
     if (!s.key) throw new Error("no-key");
@@ -15260,13 +15298,16 @@ input.entry-note-input{border-radius:999px!important}
     const userBubble = appendBubble(list, "user", `<p>${esc(originalText)}</p>`);
     const bubble = appendBubble(list, "assistant", `<p>想一下…</p>`);
     let item;
+    let fallbackNote = "";
     try {
       item = await askAi(originalText);
-    } catch {
+    } catch (error) {
+      fallbackNote = `AI 没走通（${aiFailReason(error)}），已回退本地。`;
       item = classify(originalText); // AI 失败回退本地规则
       if (!item) {
-        // 本地也分不了：撤掉气泡，交回发芽原对话
-        userBubble.remove(); bubble.remove();
+        // 本地也分不了：留一句回退说明，交回发芽原对话
+        bubble.innerHTML = `<p>${esc(fallbackNote)}</p>`;
+        userBubble.remove();
         const input = form.elements.message;
         input.value = originalText;
         form.dataset.aiBypass = "1";
@@ -15275,7 +15316,7 @@ input.entry-note-input{border-radius:999px!important}
       }
     }
     if (item.chat) {
-      bubble.innerHTML = `<p>${esc(item.chat)}</p>`;
+      bubble.innerHTML = `<p>${esc(item.chat)}${fallbackNote ? ` ${esc(fallbackNote)}` : ""}</p>`;
       list.scrollTop = list.scrollHeight;
       return;
     }
@@ -15322,6 +15363,7 @@ input.entry-note-input{border-radius:999px!important}
       <label>API Key<input class="ai-key" type="password" autocomplete="off" placeholder="${s.key ? "已保存，留空不改" : "填你的 Key"}"></label>
       <div class="ai-settings-row">
         <button type="button" class="ai-save">保存</button>
+        <button type="button" class="ai-test">测试连接</button>
         <button type="button" class="ai-clear">清除 Key</button>
         <span class="ai-status">${s.key ? "AI 已开" : "未填 Key，用本地规则"}</span>
       </div>`;
@@ -15340,6 +15382,29 @@ input.entry-note-input{border-radius:999px!important}
       box.querySelector(".ai-key").placeholder = next.key ? "已保存，留空不改" : "填你的 Key";
       box.querySelector(".ai-status").textContent = next.key ? "AI 已开" : "未填 Key，用本地规则";
       if (next.key) box.hidden = true; // 保存后收起，不挤占输入区
+    });
+    box.querySelector(".ai-test").addEventListener("click", async (event) => {
+      const status = box.querySelector(".ai-status");
+      const cur = aiSettings();
+      const settings = {
+        base: box.querySelector(".ai-base").value.trim() || AI_DEFAULTS.base,
+        model: box.querySelector(".ai-model").value.trim() || AI_DEFAULTS.model,
+        key: box.querySelector(".ai-key").value.trim() || cur.key,
+      };
+      if (!settings.key) { status.textContent = "先填 Key 再测试"; return; }
+      saveAiSettings(settings);
+      box.querySelector(".ai-key").value = "";
+      box.querySelector(".ai-key").placeholder = "已保存，留空不改";
+      event.currentTarget.disabled = true;
+      status.textContent = "测试中…";
+      try {
+        await testAi(settings);
+        status.textContent = "连接成功，AI 能用";
+      } catch (error) {
+        status.textContent = `连接失败：${aiFailReason(error)}，会回退本地`;
+      } finally {
+        event.currentTarget.disabled = false;
+      }
     });
     box.querySelector(".ai-clear").addEventListener("click", () => {
       const cur = aiSettings();
