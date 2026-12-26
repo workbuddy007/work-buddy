@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v86-food-test" />
+    <meta name="app-version" content="v87-ai-fix" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14917,16 +14917,18 @@ input.entry-note-input{border-radius:999px!important}
   // 类目自动识别（bu 2026-12-26：「助手要自动识别我记账的类目
   // 比如我是今天坐车花了3，就知道是交通其他类目也是」）
   // 具体类目在前、泛「买东西→购物」在后，避免买药/买书/买菜被购物抢走。
+  // v87 扩充食物与常见消费词：具体类目在前、泛「买东西→购物」在后，
+  // 避免买药/买书/买菜/买了个盐焗鸡被购物抢走；命中词库即可识别类目（金额另算）。
   const CATEGORY_KEYWORDS = [
-    ["医疗", /买药|药店|感冒药|退烧|止痛|医院|挂号|体检|看病|牙科|补牙|洗牙|眼镜|口罩|维生素|膏药|门诊|住院/],
-    ["学习", /买书|书本|教材|课程|培训|考试|报名费|文具|打印|资料|学费|网课|补习|笔记本|笔芯/],
-    ["交通", /坐车|乘车|打车|打的|滴滴|网约车|出租车|公交|巴士|地铁|轻轨|高铁|火车|动车|车票|机票|船票|单车|共享单车|电动车|车费|路费|过路费|高速费|加油|汽油|停车|修车|轮胎|充电桩/],
-    ["餐饮", /盐焗|白切|烧腊|叉烧|卤味|卤肉|清蒸|红烧|糖醋|蒜蓉|凉拌|干锅|煲仔|砂锅|铁板|串串|关东煮|鸡翅|鸡腿|鸡爪|鸭脖|排骨|牛肉|猪肉|羊肉|牛腩|肥牛|毛肚|鸭血|猪脚|鱼丸|虾仁|海鲜|豆腐|青菜|白菜|土豆|番茄|西红柿|黄瓜|茄子|辣椒|玉米|红薯|香蕉|苹果|葡萄|西瓜|橙子|柠檬|芒果|草莓|鸡|鸭|鱼|虾|蟹|肉|蛋|菜|食物|吃的东西|吃的|吃喝玩乐|美食|吃|喝|吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|鸡蛋|牛奶|酸奶|饼干|薯片|糖果|巧克力|冰淇淋|雪糕|烧烤|麻辣烫|冒菜|烤肉|寿司|炸鸡|薯条|可乐|雪碧|啤酒|红酒|茶叶|外卖|食堂|小吃|买菜|菜市场|饭|餐|粉|粥|汤/],
-    ["通讯", /话费|流量包|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费|充话费|移动套餐|联通套餐|电信套餐/],
-    ["居住", /房租|租金|水费|电费|水电|燃气|物业|住宿|酒店|民宿|房贷/],
-    ["娱乐", /电影|游戏|皮肤|演出|会员|门票|演唱会|剧本杀|ktv|唱歌|旅游|景点|密室|桌游/i],
-    ["日用", /纸巾|抽纸|洗衣液|洗衣|清洁|日用品|快递费|寄快递|牙膏|牙刷|洗发水|沐浴露|垃圾袋|洗洁精|超市|便利店/],
-    ["购物", /买东西|买了个|买了件|买了双|下单|网购|衣服|鞋|包包|裤子|外套|裙子|耳机|手机|电脑|键盘|鼠标|手表|购物|商场|淘宝|京东|拼多多|闲鱼/],
+    ["医疗", /买药|药店|感冒药|退烧|止痛|医院|挂号|体检|看病|牙科|补牙|洗牙|眼镜|隐形眼镜|口罩|维生素|膏药|门诊|住院|输液|疫苗|检查费|诊疗|药|诊所/],
+    ["学习", /买书|书本|教材|课程|培训|考试|报名费|文具|打印|资料|学费|网课|补习|笔记本|笔芯|钢笔|练习册|考研|公考|教资|书|试卷|复印|网校/],
+    ["交通", /坐车|乘车|打车|打的|滴滴|网约车|出租车|公交|巴士|地铁|轻轨|高铁|火车|动车|车票|机票|船票|单车|共享单车|电动车|车费|路费|过路费|高速费|加油|汽油|停车|修车|轮胎|充电桩|充电|加油费|地铁费|公交费|打车费/],
+    ["餐饮", /盐焗|白切|白斩|烧腊|叉烧|卤味|卤肉|卤味|清蒸|红烧|糖醋|蒜蓉|凉拌|干锅|煲仔|砂锅|铁板|串串|关东煮|鸡翅|鸡腿|鸡爪|鸭脖|鸭翅|鸭掌|排骨|牛肉|猪肉|羊肉|牛腩|肥牛|毛肚|鸭血|猪脚|鱼丸|虾仁|海鲜|豆腐|青菜|白菜|土豆|番茄|西红柿|黄瓜|茄子|辣椒|玉米|红薯|香蕉|苹果|葡萄|西瓜|橙子|柠檬|芒果|草莓|车厘子|榴莲|蓝莓|柚子|橘子|梨|桃|菠萝|哈密瓜|鸡|鸭|鱼|虾|蟹|肉|蛋|菜|食物|吃的东西|吃的|吃喝玩乐|美食|吃|喝|吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|盖浇饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|撸串|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|鸡蛋|牛奶|酸奶|饼干|薯片|糖果|巧克力|冰淇淋|雪糕|麻辣烫|冒菜|烤肉|寿司|炸鸡|薯条|可乐|雪碧|啤酒|红酒|茶叶|外卖|食堂|小吃|买菜|菜市场|烤鸭|烧鹅|黄焖鸡|鸡排|沙县|兰州拉面|麻辣香锅|酸辣粉|热干面|刀削面|馄饨|云吞|汤圆|粽子|月饼|肠粉|煎饼|手抓饼|生煎|小笼包|锅贴|蛋挞|泡芙|甜品|烘焙|星巴克|瑞幸|蜜雪冰城|肯德基|麦当劳|必胜客|海底捞|日料|韩料|西餐|自助餐|早茶|点心|果茶|柠檬茶|气泡水|矿泉水|坚果|瓜子|辣条|饭|餐|粉|粥|汤/],
+    ["通讯", /话费|流量包|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费|充话费|移动套餐|联通套餐|电信套餐|充值|月租/],
+    ["居住", /房租|租金|水费|电费|水电|燃气|物业|住宿|酒店|民宿|房贷|取暖费|宽带费|保洁/],
+    ["娱乐", /电影|游戏|皮肤|演出|会员|门票|演唱会|剧本杀|ktv|唱歌|旅游|景点|密室|桌游|健身房|游泳|球票|话剧|展览|盲盒|充值|点券/i],
+    ["日用", /纸巾|抽纸|洗衣液|洗衣|清洁|日用品|快递费|寄快递|牙膏|牙刷|洗发水|沐浴露|垃圾袋|洗洁精|超市|便利店|毛巾|棉签|插座|电池|衣架|脸盆|拖鞋|收纳|消毒|湿巾/],
+    ["购物", /买东西|买了个|买了件|买了双|下单|网购|衣服|鞋|包包|裤子|外套|裙子|耳机|手机|电脑|键盘|鼠标|手表|购物|商场|淘宝|京东|拼多多|闲鱼|化妆品|口红|护肤|面膜|香水|首饰|项链|戒指|眼镜框|礼物/],
   ];
   const CN_NUM = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 
@@ -15136,7 +15138,7 @@ input.entry-note-input{border-radius:999px!important}
     try {
       const { result, undo } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
-      bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo">撤销</button></p>`;
+      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo">撤销</button></p>`;
       bubble.querySelector(".assistant-undo").addEventListener("click", async (event) => {
         event.currentTarget.disabled = true;
         try {
@@ -15173,16 +15175,40 @@ input.entry-note-input{border-radius:999px!important}
 
   function aiSystemPrompt() {
     const today = dateKey(new Date());
-    return `你是「慢慢成长」App 的助手发芽，帮用户把一句话分类记录到对应模块，或正常聊天回复。
-今天是 ${today}。只返回一个 JSON 对象，不要 markdown、不要解释，格式：
+    return `你是「慢慢成长」App 的助手发芽，负责把用户的一句话准确分类到对应模块，或正常聊天回复。
+今天是 ${today}。只返回一个 JSON 对象，不要 markdown、不要代码块、不要任何解释，格式：
 {"module":"ledger|home|diary|review|chat","reply":"一句简短中文回复","data":{}}
-各模块 data：
-- ledger 记账：{"type":"expense或income","amount":数字,"category":"餐饮/交通/购物/日用/通讯/居住/娱乐/医疗/学习/其他/工资/兼职/收入","note":"备注"}。没说金额就用 chat 问金额，不要编。
-- home 计划任务：{"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空字符串"}
-- diary 日记：{"quadrant":"ate吃了什么/did做了什么/thoughts碎碎念/gratitude感恩","content":"原文内容"}
-- review 复盘：{"field":"goal目标/result结果/analysis分析/improvement改进","content":"原文内容"}
-- chat 闲聊提问：data 为 {}，reply 正常回答。
-分类例子：坐车花了3→ledger交通3；食物20→ledger餐饮20；明天9点剪视频→home；今天心情很好→diary thoughts；学到了要早睡→review improvement。`;
+
+【分类规则】
+1. ledger 记账：只要句子表达「花钱/收入」就归 ledger，data：
+   {"type":"expense或income","amount":数字,"category":"类目","note":"备注"}
+   - amount 必须是用户原文里明确给出的数字，绝对不能编造或猜测；没说金额就用 module=chat 回一句「这笔是餐饮对吧？多少钱，告诉我我记上」，不要猜金额。
+   - 支出类目只能从这 10 个里选：餐饮、交通、购物、日用、通讯、居住、娱乐、医疗、学习、其他。
+   - 收入类目只能从这 3 个里选：工资、兼职、收入。
+   - 类目判定以「具体东西」为准，不要因为「买了」就一律归购物：
+     * 餐饮：一切食物、菜品、食材、水果、饮品、零食、外卖、下馆子、买菜，如盐焗鸡、白切鸡、烤鸭、黄焖鸡、牛肉面、螺蛳粉、奶茶、咖啡、水果、买菜、早餐、火锅、烧烤、蛋糕、零食等 → 餐饮。
+     * 交通：坐车、打车、地铁、公交、高铁、机票、加油、停车、单车、车费、路费 → 交通。
+     * 医疗：买药、医院、挂号、看病、体检、牙科、眼镜、口罩 → 医疗。
+     * 学习：买书、教材、课程、网课、文具、打印、考试报名、学费 → 学习。
+     * 通讯：话费、流量、宽带、网费、充话费 → 通讯。
+     * 居住：房租、水电、燃气、物业、酒店、房贷 → 居住。
+     * 娱乐：电影、游戏、演出、会员、门票、旅游、健身、剧本杀、KTV → 娱乐。
+     * 日用：纸巾、洗衣液、牙膏、洗发水、垃圾袋、超市日用品、寄快递 → 日用。
+     * 购物：衣服、鞋、包、手机、数码、化妆品、饰品等实物商品 → 购物。
+     * 其他：以上都不属于的支出。
+     * 工资/兼职/收入：发工资、兼职报酬、奖金、红包、报销、退款等进账。
+   - note 填简述，可为类目名或具体物品。
+2. home 计划任务：安排/待办/提醒/带日期或时间的行动，data：{"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空字符串"}
+3. diary 日记：记录感受、吃了什么、做了什么、感恩，data：{"quadrant":"ate|did|thoughts|gratitude","content":"原文内容"}
+4. review 复盘：总结、反思、学到了、改进，data：{"field":"goal|result|analysis|improvement","content":"原文内容"}
+5. chat 闲聊提问：data 为 {}，reply 正常回答；若识别到消费类目但缺金额，reply 里点明类目并询问金额。
+
+【示例】
+- 「买了个盐焗鸡」→ {"module":"chat","reply":"这是餐饮对吧？多少钱，告诉我我记上。","data":{}}
+- 「买了个盐焗鸡 28」→ {"module":"ledger","reply":"已记到餐饮 28 元","data":{"type":"expense","amount":28,"category":"餐饮","note":"盐焗鸡"}}
+- 「坐车花了3」→ ledger 交通 3；「买药 15」→ ledger 医疗 15；「买书 39」→ ledger 学习 39
+- 「发工资 8000」→ ledger 收入 工资 8000
+- 「明天9点剪视频」→ home；「今天心情很好」→ diary thoughts；「学到了要早睡」→ review improvement`;
   }
 
   function normalizeAi(parsed, originalText) {
@@ -15228,68 +15254,78 @@ input.entry-note-input{border-radius:999px!important}
     return { chat: reply || "嗯，我在。" };
   }
 
+  // v87：把服务端返回的原始错误信息一并解析出来，定位 401/404/模型/限流等真实原因
+  function serverDetail(raw) {
+    try {
+      const j = JSON.parse(raw || "{}");
+      const err = j.error || {};
+      return String(err.message || err.message_zh || j.message || "").slice(0, 120);
+    } catch { return ""; }
+  }
+
   function aiFailReason(error) {
     const msg = String(error?.message || "");
-    if (error?.name === "AbortError" || /abort/i.test(msg)) return "请求超时";
+    if (error?.name === "AbortError" || /abort/i.test(msg)) return "请求超时（12 秒无响应）";
     const status = msg.match(/AI 接口 (\d+)/)?.[1];
-    if (status === "401" || status === "403") return `接口 ${status}，Key 不对或没权限`;
-    if (status === "404") return "接口 404，地址或模型名不对";
-    if (status === "429") return "接口 429，额度用完或被限流";
-    if (status) return `接口 ${status}`;
-    if (/failed to fetch|network|load failed/i.test(msg)) return "网络不通或被跨域拦截";
-    if (/看不懂/.test(msg)) return "AI 回复看不懂";
+    const detail = msg.match(/AI 详情[:：]\s*(.+)$/)?.[1] || "";
+    const tail = detail ? `：${detail}` : "";
+    if (status === "401" || status === "403") return `接口 ${status}，Key 无效/过期或没权限${tail}；请填腾讯云 Token Plan 的 sk-tp- 开头密钥`;
+    if (status === "404") return `接口 404，地址或模型名不对${tail}`;
+    if (status === "429") return `接口 429，额度用完或被限流${tail}`;
+    if (status === "400") return `接口 400，请求参数或模型名不被接受${tail}`;
+    if (status) return `接口 ${status}${tail}`;
+    if (/failed to fetch|network|load failed/i.test(msg)) return "网络不通或被跨域拦截（检查网络与接口地址）";
+    if (/看不懂/.test(msg)) return "AI 回复看不懂（不是合法 JSON）";
     return "连接失败";
   }
 
-  async function testAi(settings) {
+  // 统一的请求发送：解析非 2xx 的服务端报错，带出状态码与原始 message
+  async function aiFetch(settings, body, timeoutMs) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs || 12000);
     try {
       const res = await fetch(`${String(settings.base).replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
         signal: controller.signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.key}` },
-        body: JSON.stringify({
-          model: settings.model,
-          max_tokens: 8,
-          messages: [{ role: "user", content: "回复：好" }],
-        }),
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`AI 接口 ${res.status}`);
-      const json = await res.json();
-      if (!json?.choices?.[0]?.message) throw new Error("AI 回复看不懂");
-      return true;
+      const raw = await res.text();
+      if (!res.ok) {
+        const detail = serverDetail(raw);
+        throw new Error(`AI 接口 ${res.status}${detail ? ` AI 详情：${detail}` : ""}`);
+      }
+      return JSON.parse(raw);
     } finally { clearTimeout(timer); }
+  }
+
+  async function testAi(settings) {
+    const json = await aiFetch(settings, {
+      model: settings.model,
+      stream: false,
+      messages: [{ role: "user", content: "只回复：好" }],
+    });
+    if (!json?.choices?.[0]?.message) throw new Error("AI 回复看不懂");
+    return true;
   }
 
   async function askAi(text) {
     const s = aiSettings();
     if (!s.key) throw new Error("no-key");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    try {
-      const res = await fetch(`${String(s.base).replace(/\/+$/, "")}/chat/completions`, {
-        method: "POST",
-        signal: controller.signal,
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.key}` },
-        body: JSON.stringify({
-          model: s.model,
-          temperature: 0.2,
-          messages: [
-            { role: "system", content: aiSystemPrompt() },
-            { role: "user", content: text },
-          ],
-        }),
-      });
-      if (!res.ok) throw new Error(`AI 接口 ${res.status}`);
-      const json = await res.json();
-      const content = json?.choices?.[0]?.message?.content || "";
-      const match = String(content).match(/\{[\s\S]*\}/);
-      if (!match) throw new Error("AI 回复看不懂");
-      const item = normalizeAi(JSON.parse(match[0]), text);
-      if (!item) throw new Error("AI 回复看不懂");
-      return item;
-    } finally { clearTimeout(timer); }
+    const json = await aiFetch(s, {
+      model: s.model,
+      stream: false,
+      messages: [
+        { role: "system", content: aiSystemPrompt() },
+        { role: "user", content: text },
+      ],
+    });
+    const content = json?.choices?.[0]?.message?.content || "";
+    const match = String(content).match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("AI 回复看不懂");
+    const item = normalizeAi(JSON.parse(match[0]), text);
+    if (!item) throw new Error("AI 回复看不懂");
+    return item;
   }
 
   async function recordWithAi(panel, form, originalText) {
@@ -15305,6 +15341,13 @@ input.entry-note-input{border-radius:999px!important}
       fallbackNote = `AI 没走通（${aiFailReason(error)}），已回退本地。`;
       item = classify(originalText); // AI 失败回退本地规则
       if (!item) {
+        // v87：本地命中类目但没金额时，给出明确类目提示，避免误以为「认不出」
+        const hit = CATEGORY_KEYWORDS.find(([, re]) => re.test(originalText));
+        if (hit) {
+          bubble.innerHTML = `<p>${esc(fallbackNote)} 听起来是「${esc(hit[0])}」，告诉我金额我就记上。</p>`;
+          list.scrollTop = list.scrollHeight;
+          return;
+        }
         // 本地也分不了：留一句回退说明，交回发芽原对话
         bubble.innerHTML = `<p>${esc(fallbackNote)}</p>`;
         userBubble.remove();
@@ -15360,7 +15403,8 @@ input.entry-note-input{border-radius:999px!important}
     box.innerHTML = `
       <label>API 地址<input class="ai-base" type="url" autocomplete="off" value="${esc(s.base)}"></label>
       <label>模型<input class="ai-model" type="text" autocomplete="off" value="${esc(s.model)}"></label>
-      <label>API Key<input class="ai-key" type="password" autocomplete="off" placeholder="${s.key ? "已保存，留空不改" : "填你的 Key"}"></label>
+      <label>API Key<input class="ai-key" type="password" autocomplete="off" placeholder="${s.key ? "已保存，留空不改" : "填 sk-tp- 开头的 Token Plan 密钥"}"></label>
+      <p style="margin:0;font-size:11px;line-height:1.5;color:#5b7a66">密钥在腾讯云控制台「大模型服务平台 TokenHub → Token Plan → 复制 API Key」获取（sk-tp- 开头），仅存本机。</p>
       <div class="ai-settings-row">
         <button type="button" class="ai-save">保存</button>
         <button type="button" class="ai-test">测试连接</button>
@@ -15395,22 +15439,23 @@ input.entry-note-input{border-radius:999px!important}
       saveAiSettings(settings);
       box.querySelector(".ai-key").value = "";
       box.querySelector(".ai-key").placeholder = "已保存，留空不改";
-      event.currentTarget.disabled = true;
+      const testBtn = event.currentTarget;
+      testBtn.disabled = true;
       status.textContent = "测试中…";
       try {
         await testAi(settings);
         status.textContent = "连接成功，AI 能用";
       } catch (error) {
-        status.textContent = `连接失败：${aiFailReason(error)}，会回退本地`;
+        status.textContent = `连接失败：${aiFailReason(error)}；仍会回退本地`;
       } finally {
-        event.currentTarget.disabled = false;
+        testBtn.disabled = false;
       }
     });
     box.querySelector(".ai-clear").addEventListener("click", () => {
       const cur = aiSettings();
       saveAiSettings({ ...cur, key: "" });
       box.querySelector(".ai-key").value = "";
-      box.querySelector(".ai-key").placeholder = "填你的 Key";
+      box.querySelector(".ai-key").placeholder = "填 sk-tp- 开头的 Token Plan 密钥";
       box.querySelector(".ai-status").textContent = "未填 Key，用本地规则";
     });
   }
@@ -15434,7 +15479,22 @@ input.entry-note-input{border-radius:999px!important}
       return;
     }
     const item = classify(text);
-    if (!item) return; // 闲聊/提问：走发芽原对话
+    if (!item) {
+      // v87 兜底：命中消费类目但没说金额（如「买了个盐焗鸡」），
+      // 明确回一句已识别的类目并询问金额，而不是静默交回对话让人觉得没认出来。
+      const hit = CATEGORY_KEYWORDS.find(([, re]) => re.test(text));
+      if (hit && panel && !/[?？]|多少|有没有|怎么样|是什么|为什么|怎么/.test(text)) {
+        const list = panel.querySelector(".sprout-messages");
+        if (list) {
+          appendBubble(list, "user", `<p>${esc(text)}</p>`);
+          appendBubble(list, "assistant", `<p>听起来是「${esc(hit[0])}」对吧？告诉我花了多少钱，我就记上。</p>`);
+          event.preventDefault();
+          event.stopPropagation();
+          input.value = "";
+        }
+      }
+      return; // 其余闲聊/提问：走发芽原对话
+    }
     event.preventDefault();
     event.stopPropagation();
     input.value = "";
