@@ -6265,6 +6265,10 @@ html, body, *, textarea, .review-textarea {
 .sheet-actions [data-delete-record]{color:#c0392b;background:#fdf0ee}
 .sheet-actions .sheet-save{background:#a8dc8a;color:#2e5a42;font-weight:600}
 
+/* v69 plan long-press reorder like review (bu 2026-12-26) */
+.plan-item{touch-action:pan-y}
+.plan-item.is-card-armed,.plan-card.is-card-armed{outline:2px solid #a8dc8a;outline-offset:2px}
+
 </style>
   </head>
   <body>
@@ -8131,6 +8135,7 @@ html, body, *, textarea, .review-textarea {
   let pinchState = null;
   let cardDragState = null;
   let cardTouchDragState = null;
+  let itemTouchDragState = null;
   let calendarHandwriting = null;
   let calendarAddDate = null;
   let calendarEditingId = null;
@@ -9124,26 +9129,33 @@ html, body, *, textarea, .review-textarea {
     const touch = event.touches[0];
     const card = event.target.closest(".plan-card");
     if (!card || !canStartCardDrag(event.target)) return;
-    cardTouchDragState = { card, startY: touch.clientY, active: false };
+    cardTouchDragState = { card, startY: touch.clientY, active: false, armed: false };
+    cardTouchDragState.timer = setTimeout(() => {
+      if (cardTouchDragState) { cardTouchDragState.armed = true; card.classList.add("is-card-armed"); }
+    }, 300);
   }, { passive: true });
   planWorkspace.addEventListener("touchmove", (event) => {
     if (!cardTouchDragState || event.touches.length !== 1) return;
     const touch = event.touches[0];
-    if (
-      !cardTouchDragState.active &&
-      Math.abs(touch.clientY - cardTouchDragState.startY) < 7
-    ) {
+    if (!cardTouchDragState.armed) {
+      if (Math.abs(touch.clientY - cardTouchDragState.startY) > 7) {
+        clearTimeout(cardTouchDragState.timer); cardTouchDragState = null;
+      }
       return;
     }
+    if (!cardTouchDragState.active && Math.abs(touch.clientY - cardTouchDragState.startY) < 7) return;
     event.preventDefault();
     updatePlanCardDrag(cardTouchDragState, touch.clientY);
   }, { passive: false });
-  planWorkspace.addEventListener("touchend", () => {
+  const finishCardTouch = () => {
     if (!cardTouchDragState) return;
     const drag = cardTouchDragState;
+    clearTimeout(drag.timer); drag.card.classList.remove("is-card-armed");
     cardTouchDragState = null;
     finishPlanCardDrag(drag);
-  });
+  };
+  planWorkspace.addEventListener("touchend", finishCardTouch);
+  planWorkspace.addEventListener("touchcancel", finishCardTouch);
 
   planWorkspace.addEventListener("click", (event) => {
     if (Date.now() < suppressClickUntil) {
@@ -9318,7 +9330,7 @@ html, body, *, textarea, .review-textarea {
   });
 
   planWorkspace.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.pointerType === "touch") return;
     if (event.target.closest("[data-calendar-color]")) {
       event.preventDefault();
       return;
@@ -9395,6 +9407,55 @@ html, body, *, textarea, .review-textarea {
     dragState.row.classList.remove("is-drag-origin");
     dragState = null;
   });
+
+  // 计划条目触屏：长按300ms后拖动调序，滑动先滚动不误触编辑（与复盘一致，bu 2026-12-26）
+  planWorkspace.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) return;
+    const row = event.target.closest(".plan-item");
+    if (!row || row.classList.contains("is-editing") ||
+        event.target.closest(".plan-item-checkbox, .plan-delete, .plan-color-toggle, input") ||
+        row.closest(".plan-card.is-collapsed")) return;
+    const touch = event.touches[0];
+    itemTouchDragState = { row, itemId: row.dataset.planId, startY: touch.clientY, lastY: touch.clientY, active: false, armed: false, ghost: null };
+    itemTouchDragState.timer = setTimeout(() => {
+      if (itemTouchDragState) { itemTouchDragState.armed = true; row.classList.add("is-card-armed"); }
+    }, 300);
+  }, { passive: true });
+  planWorkspace.addEventListener("touchmove", (event) => {
+    if (!itemTouchDragState || event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    if (!itemTouchDragState.armed) {
+      if (Math.abs(touch.clientY - itemTouchDragState.startY) > 7) {
+        clearTimeout(itemTouchDragState.timer); itemTouchDragState = null;
+      }
+      return;
+    }
+    if (!itemTouchDragState.active && Math.abs(touch.clientY - itemTouchDragState.startY) < 7) return;
+    event.preventDefault();
+    if (!itemTouchDragState.active) {
+      itemTouchDragState.active = true;
+      itemTouchDragState.row.classList.add("is-drag-origin");
+      itemTouchDragState.ghost = createPlanGhost(itemTouchDragState.row);
+    }
+    itemTouchDragState.lastY = touch.clientY;
+    itemTouchDragState.ghost.style.transform = `translateY(${touch.clientY - itemTouchDragState.startY}px)`;
+  }, { passive: false });
+  const finishItemTouch = () => {
+    if (!itemTouchDragState) return;
+    const drag = itemTouchDragState;
+    clearTimeout(drag.timer); drag.row.classList.remove("is-card-armed");
+    itemTouchDragState = null;
+    if (!drag.active) return;
+    drag.ghost?.remove(); drag.row.classList.remove("is-drag-origin");
+    suppressClickUntil = Date.now() + 320;
+    const list = drag.row.closest(".plan-list");
+    if (!list) return;
+    const rows = [...list.querySelectorAll(".plan-item")].filter((r) => r.dataset.planId !== drag.itemId);
+    const idx = rows.findIndex((r) => { const rect = r.getBoundingClientRect(); return drag.lastY < rect.top + rect.height / 2; });
+    reorderPlan(drag.itemId, idx === -1 ? rows.length : idx);
+  };
+  planWorkspace.addEventListener("touchend", finishItemTouch);
+  planWorkspace.addEventListener("touchcancel", finishItemTouch);
 
   planWorkspace.addEventListener(
     "touchstart",
