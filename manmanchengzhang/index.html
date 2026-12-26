@@ -6358,6 +6358,17 @@ input.entry-note-input{border-radius:999px!important}
 .sprout-send{touch-action:manipulation;min-width:40px;min-height:40px}
 .sprout-send:disabled{opacity:1}
 
+/* v83 bu 2026-12-26: sheet half screen, assistant upper half, no checkbox trace */
+.ledger-edit-sheet{height:52dvh;max-height:52dvh;display:flex;flex-direction:column}
+.sheet-bottom-row{flex:1;min-height:0}
+.sheet-keypad button{min-height:44px}
+.sprout-panel{top:12px;bottom:auto;height:min(48dvh,460px)}
+.sprout-panel.is-keyboard-open{top:8px;bottom:auto}
+.review-card.is-card-armed,.plan-item.is-card-armed,.plan-card.is-card-armed{outline:none!important;box-shadow:none!important}
+.card-sort-placeholder{border:0!important;background:transparent!important;box-shadow:none!important}
+.ledger-edit-sheet{transition:transform .2s ease}
+.ledger-edit-sheet:focus-within{transform:translate(-50%,-34dvh)}
+
 </style>
   </head>
   <body>
@@ -9224,7 +9235,7 @@ input.entry-note-input{border-radius:999px!important}
     cardTouchDragState = { card, startY: touch.clientY, active: false, armed: false };
     cardTouchDragState.timer = setTimeout(() => {
       if (cardTouchDragState) { cardTouchDragState.armed = true; card.classList.add("is-card-armed"); }
-    }, 300);
+    }, 2000);
   }, { passive: true });
   planWorkspace.addEventListener("touchmove", (event) => {
     if (!cardTouchDragState || event.touches.length !== 1) return;
@@ -9511,7 +9522,7 @@ input.entry-note-input{border-radius:999px!important}
     itemTouchDragState = { row, itemId: row.dataset.planId, startY: touch.clientY, lastY: touch.clientY, active: false, armed: false, ghost: null };
     itemTouchDragState.timer = setTimeout(() => {
       if (itemTouchDragState) { itemTouchDragState.armed = true; row.classList.add("is-card-armed"); }
-    }, 300);
+    }, 2000);
   }, { passive: true });
   planWorkspace.addEventListener("touchmove", (event) => {
     if (!itemTouchDragState || event.touches.length !== 1) return;
@@ -11180,7 +11191,7 @@ input.entry-note-input{border-radius:999px!important}
         cardTouchDragState.armed = true;
         card.classList.add("is-card-armed");
       }
-    }, 300);
+    }, 2000);
   }, { passive: true });
   reviewWorkspace.addEventListener("touchmove", (event) => {
     if (!cardTouchDragState || event.touches.length !== 1) return;
