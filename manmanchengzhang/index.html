@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v81-nologin" />
+    <meta name="app-version" content="v82-sendfix" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6348,6 +6348,15 @@ input.entry-note-input{border-radius:999px!important}
 .ai-settings-row button{height:36px;border-radius:999px;border:1.5px solid #c2e2a6;background:#a8dc8a;color:#2e5a42;padding:0 16px;font-size:14px}
 .ai-settings-row .ai-clear{background:#fff}
 .ai-status{font-size:13px;color:#5b7a66}
+
+/* v82 助手发送修复（bu 2026-12-26：文本在输入框发不出去）
+   面板改 flex 纵列：消息区弹性收缩，输入区永远钉在面板底部不被挤出；
+   发送按钮大点击区、不被覆盖。 */
+.sprout-panel{display:flex;flex-direction:column}
+.sprout-messages{flex:1 1 auto;min-height:0}
+.sprout-form{flex:none;position:relative;z-index:2;background:#ffffff}
+.sprout-send{touch-action:manipulation;min-width:40px;min-height:40px}
+.sprout-send:disabled{opacity:1}
 
 </style>
   </head>
@@ -13813,7 +13822,7 @@ input.entry-note-input{border-radius:999px!important}
         return await requestSingleFreeModel(
           FREE_MODEL_ENDPOINTS[index],
           payload,
-          index === 0 ? 9000 : 12000,
+          index === 0 ? 7000 : 7000,
         );
       } catch (error) {
         lastError = error;
@@ -14059,6 +14068,7 @@ input.entry-note-input{border-radius:999px!important}
   function renderMessages() {
     const list = panel?.querySelector(".sprout-messages");
     if (!list) return;
+    const keep = [...list.querySelectorAll("[data-keep]")]; // v82 保留记账回执气泡
     list.innerHTML = messages
       .map(
         (message) => `
@@ -14067,6 +14077,7 @@ input.entry-note-input{border-radius:999px!important}
           </div>`,
       )
       .join("");
+    keep.forEach((node) => list.append(node));
     list.scrollTop = list.scrollHeight;
   }
 
@@ -14093,7 +14104,7 @@ input.entry-note-input{border-radius:999px!important}
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.7"></circle><path d="m5 17 4.8-4.8 3.6 3.2 2.3-2.3L19 17"></path></svg>
           <input type="file" accept="image/*" data-sprout-image>
         </label>
-        <textarea name="message" rows="1" autocomplete="off" aria-label="和发芽说点什么"></textarea>
+        <textarea name="message" rows="1" autocomplete="off" enterkeyhint="send" aria-label="和发芽说点什么"></textarea>
         <button class="sprout-send" type="submit" aria-label="发送">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 8-16 8 3-8z"></path><path d="M7 12h13"></path></svg>
         </button>
@@ -14316,31 +14327,56 @@ input.entry-note-input{border-radius:999px!important}
     fab = null;
   }
 
-  document.addEventListener("submit", async (event) => {
+  // v82 发送不吞消息（bu 2026-12-26：文本在输入框发不出去）
+  // 上一条还在处理时新消息排队接着发，输入框立刻清空；
+  // busy 看门狗 20 秒强解锁，发送按钮永不禁用卡死。
+  const sendQueue = [];
+  let busyWatchdog = 0;
+  async function processSendQueue(form) {
+    if (busy) return;
+    const question = sendQueue.shift();
+    if (!question) return;
+    busy = true;
+    clearTimeout(busyWatchdog);
+    busyWatchdog = setTimeout(() => { busy = false; processSendQueue(form); }, 20000);
+    const history = messages.slice(0, -1);
+    const pending = { role: "assistant", text: "" };
+    try {
+      pending.text = await aiAnswer(question, history, pending);
+    } catch (error) {
+      pending.text = "这会儿没连上。我先不编造内容，你可以稍后再发一次。";
+    } finally {
+      clearTimeout(busyWatchdog);
+      busy = false;
+      messages.push(pending);
+      saveMessages();
+      renderMessages();
+      processSendQueue(form);
+    }
+  }
+  document.addEventListener("submit", (event) => {
     if (!event.target.matches(".sprout-form")) return;
     event.preventDefault();
-    if (busy) return;
     const input = event.target.elements.message;
     const question = input.value.trim();
     if (!question) return;
     input.value = "";
+    input.style.height = "";
     addMessage("user", question);
-    const history = messages.slice(0, -1);
-    const pending = { role: "assistant", text: "" };
-    busy = true;
-    event.target.querySelector(".sprout-send").disabled = true;
-    try {
-      pending.text = await aiAnswer(question, history, pending);
-    } catch (error) {
-      pending.text = "免费模型这会儿没连上。我先不编造内容，你可以稍后再发一次。";
-    } finally {
-      busy = false;
-      event.target.querySelector(".sprout-send").disabled = false;
-      messages.push(pending);
-      saveMessages();
-      renderMessages();
-    }
+    sendQueue.push(question);
+    processSendQueue(event.target);
   });
+  // 发送按钮兜底：点按直接触发提交（防表单提交被拦时点不动）
+  document.addEventListener("click", (event) => {
+    const btn = event.target.closest?.(".sprout-send");
+    if (!btn) return;
+    const form = btn.closest(".sprout-form");
+    const input = form?.elements?.message;
+    if (form && input?.value.trim()) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  }, true);
 
   document.addEventListener("click", (event) => {
     if (event.target.closest(".sprout-greeting-message")) {
@@ -15052,6 +15088,7 @@ input.entry-note-input{border-radius:999px!important}
 
   function appendBubble(list, role, html) {
     const div = document.createElement("div");
+    div.dataset.keep = "1"; // v82: 不被发芽 renderMessages 刷新冲掉
     div.className = `sprout-message${role === "user" ? " is-user" : ""}`;
     div.innerHTML = html;
     list.append(div);
@@ -15163,7 +15200,7 @@ input.entry-note-input{border-radius:999px!important}
     const s = aiSettings();
     if (!s.key) throw new Error("no-key");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
+    const timer = setTimeout(() => controller.abort(), 12000);
     try {
       const res = await fetch(`${String(s.base).replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
@@ -15274,6 +15311,7 @@ input.entry-note-input{border-radius:999px!important}
       box.querySelector(".ai-key").value = "";
       box.querySelector(".ai-key").placeholder = next.key ? "已保存，留空不改" : "填你的 Key";
       box.querySelector(".ai-status").textContent = next.key ? "AI 已开" : "未填 Key，用本地规则";
+      if (next.key) box.hidden = true; // 保存后收起，不挤占输入区
     });
     box.querySelector(".ai-clear").addEventListener("click", () => {
       const cur = aiSettings();
