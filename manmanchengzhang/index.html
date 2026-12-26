@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v82-sendfix" />
+    <meta name="app-version" content="v84-bigcaticon" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6368,6 +6368,15 @@ input.entry-note-input{border-radius:999px!important}
 .card-sort-placeholder{border:0!important;background:transparent!important;box-shadow:none!important}
 .ledger-edit-sheet{transition:transform .2s ease}
 .ledger-edit-sheet:focus-within{transform:translate(-50%,-34dvh)}
+
+/* v84 记账弹窗类目图标放大、键盘不变（bu 2026-12-26：
+   「拉长之后图标可以变大呀。键盘不用变大」）
+   图标 30->44px、线条 16->24px、类目名 11->12px；
+   弹窗相应加高 36px 容纳两行大图标，数字键盘高度保持不变。 */
+.ledger-edit-sheet{height:calc(52dvh + 36px);max-height:calc(52dvh + 36px)}
+.sheet-cat{gap:3px;padding:5px 0;font-size:12px}
+.sheet-cat .record-cat-icon{width:44px;height:44px}
+.sheet-cat .record-cat-icon svg{width:24px;height:24px}
 
 </style>
   </head>
