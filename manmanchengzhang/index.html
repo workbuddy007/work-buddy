@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v84-bigcaticon" />
+    <meta name="app-version" content="v85-tongxun" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -11314,6 +11314,7 @@ input.entry-note-input{border-radius:999px!important}
     "交通",
     "购物",
     "日用",
+    "通讯",
     "居住",
     "娱乐",
     "医疗",
@@ -11498,6 +11499,7 @@ input.entry-note-input{border-radius:999px!important}
     const text = String(note || "");
     if (/食物|吃的|美食|吃|喝|饭|餐|面|粉|粥|汤|早餐|午餐|晚餐|咖啡|奶茶|水果|零食|外卖|蛋糕|面包/.test(text)) return "餐饮";
     if (/地铁|公交|打车|车费|加油|停车/.test(text)) return "交通";
+    if (/话费|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费/.test(text)) return "通讯";
     if (/买|商场|超市|衣服|鞋|包/.test(text)) return "购物";
     if (/纸巾|洗衣|清洁|日用品|消耗/.test(text)) return "日用";
     if (/房租|水费|电费|燃气|物业|住房/.test(text)) return "居住";
@@ -11523,6 +11525,8 @@ input.entry-note-input{border-radius:999px!important}
     "购物": '<path d="M5.4 8.2h13.2l-1.2 11.6a1.6 1.6 0 0 1-1.6 1.4H8.2a1.6 1.6 0 0 1-1.6-1.4L5.4 8.2Z"/><path d="M9 11V6.9a3 3 0 0 1 6 0V11"/>',
     // 日用：纸巾盒
     "日用": '<path d="M12 11c-.3-3 .8-5 3.4-6.2-.2 2.4-1.1 4.3-2.6 5.6"/><path d="M11.4 10.6C10.6 8.2 9.3 6.6 7.4 5.8c.5 2 1.5 3.6 3 4.8"/><rect x="3.6" y="11" width="16.8" height="8" rx="2"/><path d="M9.4 15h5.2"/>',
+    // 通讯：手机 + 信号点
+    "通讯": '<rect x="7" y="3.4" width="10" height="17.2" rx="2.6"/><path d="M10.6 17.6h2.8"/><path d="M10.2 7.2a2.6 2.6 0 0 1 3.6 0"/><path d="M8.9 9.5a4.4 4.4 0 0 1 6.2 0"/><circle cx="12" cy="12.2" r="1" fill="currentColor" stroke="none"/>',
     // 居住：房子
     "居住": '<path d="M4.4 11 12 4.2 19.6 11"/><path d="M6.4 9.4V20h11.2V9.4"/><path d="M10.2 20v-4.6a1.8 1.8 0 0 1 3.6 0V20"/>',
     // 娱乐：游戏手柄
@@ -12517,6 +12521,7 @@ input.entry-note-input{border-radius:999px!important}
     if (/坐车|打车|滴滴|出租|地铁|公交|高铁|火车|单车|车费|路费|加油|停车|交通/.test(text)) {
       return "交通";
     }
+    if (/话费|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费|通讯/.test(text)) return "通讯";
     if (/买|商场|超市|衣服|鞋|包/.test(text)) return "购物";
     if (/纸巾|洗衣|清洁|日用品/.test(text)) return "日用";
     if (/房租|水费|电费|燃气|物业/.test(text)) return "居住";
@@ -13127,6 +13132,7 @@ input.entry-note-input{border-radius:999px!important}
     "交通",
     "购物",
     "日用",
+    "通讯",
     "居住",
     "娱乐",
     "医疗",
@@ -13287,8 +13293,9 @@ input.entry-note-input{border-radius:999px!important}
     if (/坐车|打车|滴滴|出租|公交|地铁|高铁|火车|单车|车费|路费|加油|停车|交通/.test(text)) {
       return "交通";
     }
+    if (/话费|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费|通讯/.test(text)) return "通讯";
     if (/买|商场|超市|衣服|鞋|包|购物/.test(text)) return "购物";
-    if (/纸巾|洗衣|清洁|日用品|快递|话费/.test(text)) return "日用";
+    if (/纸巾|洗衣|清洁|日用品|快递/.test(text)) return "日用";
     if (/房租|水费|电费|燃气|物业|住宿/.test(text)) return "居住";
     if (/电影|游戏|演出|会员|娱乐/.test(text)) return "娱乐";
     if (/药|医院|挂号|体检|看病|医疗/.test(text)) return "医疗";
@@ -14902,7 +14909,7 @@ input.entry-note-input{border-radius:999px!important}
 (() => {
   "use strict";
 
-  const EXPENSE_CATEGORIES = ["餐饮", "交通", "购物", "日用", "居住", "娱乐", "医疗", "学习", "其他"];
+  const EXPENSE_CATEGORIES = ["餐饮", "交通", "购物", "日用", "通讯", "居住", "娱乐", "医疗", "学习", "其他"];
   // 类目自动识别（bu 2026-12-26：「助手要自动识别我记账的类目
   // 比如我是今天坐车花了3，就知道是交通其他类目也是」）
   // 具体类目在前、泛「买东西→购物」在后，避免买药/买书/买菜被购物抢走。
@@ -14911,9 +14918,10 @@ input.entry-note-input{border-radius:999px!important}
     ["学习", /买书|书本|教材|课程|培训|考试|报名费|文具|打印|资料|学费|网课|补习|笔记本|笔芯/],
     ["交通", /坐车|乘车|打车|打的|滴滴|网约车|出租车|公交|巴士|地铁|轻轨|高铁|火车|动车|车票|机票|船票|单车|共享单车|电动车|车费|路费|过路费|高速费|加油|汽油|停车|修车|轮胎|充电桩/],
     ["餐饮", /食物|吃的东西|吃的|吃喝玩乐|美食|吃|喝|吃饭|吃喝|早餐|午餐|晚餐|夜宵|早饭|午饭|晚饭|螺蛳粉|米线|面条|拉面|炒饭|盖饭|饺子|包子|馒头|汉堡|披萨|火锅|烧烤|奶茶|咖啡|饮料|果汁|水果|零食|蛋糕|面包|豆浆|鸡蛋|牛奶|酸奶|饼干|薯片|糖果|巧克力|冰淇淋|雪糕|烧烤|麻辣烫|冒菜|烤肉|寿司|炸鸡|薯条|可乐|雪碧|啤酒|红酒|茶叶|外卖|食堂|小吃|买菜|菜市场|饭|餐|粉|粥|汤/],
-    ["居住", /房租|租金|水费|电费|水电|燃气|物业|宽带|住宿|酒店|民宿|房贷/],
+    ["通讯", /话费|流量包|流量|宽带|网费|电话费|手机费|短信费|漫游|套餐费|充话费|移动套餐|联通套餐|电信套餐/],
+    ["居住", /房租|租金|水费|电费|水电|燃气|物业|住宿|酒店|民宿|房贷/],
     ["娱乐", /电影|游戏|皮肤|演出|会员|门票|演唱会|剧本杀|ktv|唱歌|旅游|景点|密室|桌游/i],
-    ["日用", /纸巾|抽纸|洗衣液|洗衣|清洁|日用品|快递费|寄快递|话费|流量包|牙膏|牙刷|洗发水|沐浴露|垃圾袋|洗洁精|超市|便利店/],
+    ["日用", /纸巾|抽纸|洗衣液|洗衣|清洁|日用品|快递费|寄快递|牙膏|牙刷|洗发水|沐浴露|垃圾袋|洗洁精|超市|便利店/],
     ["购物", /买东西|买了个|买了件|买了双|下单|网购|衣服|鞋|包包|裤子|外套|裙子|耳机|手机|电脑|键盘|鼠标|手表|购物|商场|淘宝|京东|拼多多|闲鱼/],
   ];
   const CN_NUM = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
@@ -15165,7 +15173,7 @@ input.entry-note-input{border-radius:999px!important}
 今天是 ${today}。只返回一个 JSON 对象，不要 markdown、不要解释，格式：
 {"module":"ledger|home|diary|review|chat","reply":"一句简短中文回复","data":{}}
 各模块 data：
-- ledger 记账：{"type":"expense或income","amount":数字,"category":"餐饮/交通/购物/日用/居住/娱乐/医疗/学习/其他/工资/兼职/收入","note":"备注"}。没说金额就用 chat 问金额，不要编。
+- ledger 记账：{"type":"expense或income","amount":数字,"category":"餐饮/交通/购物/日用/通讯/居住/娱乐/医疗/学习/其他/工资/兼职/收入","note":"备注"}。没说金额就用 chat 问金额，不要编。
 - home 计划任务：{"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空字符串"}
 - diary 日记：{"quadrant":"ate吃了什么/did做了什么/thoughts碎碎念/gratitude感恩","content":"原文内容"}
 - review 复盘：{"field":"goal目标/result结果/analysis分析/improvement改进","content":"原文内容"}
