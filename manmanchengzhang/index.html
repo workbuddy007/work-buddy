@@ -3598,7 +3598,7 @@ body::after {
   content: "";
 }
 
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]),
+input:not(.entry-note-input):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]),
 select,
 textarea {
   border-radius: 5px !important;
@@ -3662,7 +3662,7 @@ textarea,
 }
 
 @media (max-width: 720px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([data-entry-amount]):not([data-total-savings]),
+  input:not(.entry-note-input):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([data-entry-amount]):not([data-total-savings]),
   select,
   textarea {
     font-size: 16px !important;
@@ -6294,6 +6294,21 @@ html, body, *, textarea, .review-textarea {
 
 /* v74 three entry boxes unified shape (bu 2026-12-26) */
 .entry-note-input,.entry-amount-field,.entry-submit{height:40px;min-height:40px;border-radius:999px;box-sizing:border-box}
+
+/* v75 sheet input not black, three entry boxes truly unified (bu 2026-12-26) */
+:root{color-scheme:light}
+.ledger-edit-sheet input,.sheet-note{background:#fffaf0;color:#2e5a42;-webkit-text-fill-color:#2e5a42;caret-color:#2e5a42}
+.entry-card{align-items:start}
+.entry-main-row{margin-top:6px}
+.entry-note-input,.entry-amount-field,.entry-submit{height:40px;min-height:40px;border-radius:999px;box-sizing:border-box;border:1.5px solid #c2e2a6;margin-top:6px;align-self:start}
+.entry-note-input,.entry-amount-field{background:#fffaf0;color:#2e5a42}
+.entry-note-input{padding:0 14px}
+.entry-amount-field{padding:0 14px;display:flex;align-items:center}
+.entry-amount-field input{background:transparent;color:#2e5a42;-webkit-text-fill-color:#2e5a42}
+.entry-submit{background:#a8dc8a;color:#2e5a42;padding:0}
+.entry-note-input,.entry-amount-field,.entry-submit{border-radius:999px!important;border-width:1.5px!important}
+.entry-submit{margin-top:12px!important}
+input.entry-note-input{border-radius:999px!important}
 
 </style>
   </head>
