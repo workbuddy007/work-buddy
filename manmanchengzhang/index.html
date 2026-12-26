@@ -6316,6 +6316,23 @@ input.entry-note-input{border-radius:999px!important}
 /* v77 entry boxes + sheet note same light green, unified (bu 2026-12-26) */
 .entry-note-input,.entry-amount-field,.ledger-edit-sheet input.sheet-note,.sheet-note{background:#f4f9ee;color:#2e5a42;-webkit-text-fill-color:#2e5a42}
 
+/* v78 ledger sheet half-page, note left amount right, shark-style compact (bu 2026-12-26) */
+.ledger-edit-sheet{max-height:56dvh;overflow:hidden;padding:6px 14px calc(10px + env(safe-area-inset-bottom));border-radius:20px 20px 0 0}
+.sheet-grab{margin:0 auto 8px;width:38px;height:4px}
+.sheet-top-row{display:flex;align-items:center;gap:10px;padding-bottom:8px;border-bottom:1px solid #e6efe0}
+.sheet-top-row .sheet-note{flex:1;min-width:0;margin:0;height:38px;padding:0 12px;border-radius:999px;font-size:15px}
+.sheet-amount-row{flex:none;justify-content:flex-end;padding:0;border-bottom:0;font-size:26px;min-width:96px}
+.sheet-cat-grid{grid-template-columns:repeat(5,1fr);gap:2px 4px;padding:8px 0 6px}
+.sheet-cat{gap:2px;padding:4px 0;font-size:11px;border-radius:12px}
+.sheet-cat .record-cat-icon{width:30px;height:30px}
+.sheet-cat .record-cat-icon svg{width:16px;height:16px}
+.sheet-bottom-row{display:flex;gap:6px;align-items:stretch}
+.sheet-keypad{flex:1;gap:5px}
+.sheet-keypad button{padding:9px 0;font-size:18px;border-radius:10px}
+.sheet-actions{flex:none;width:72px;display:flex;flex-direction:column;gap:5px;margin-top:0}
+.sheet-actions button{flex:1;padding:0;border-radius:10px;font-size:14px}
+.sheet-actions .sheet-save{flex:2.2;font-size:16px}
+
 </style>
   </head>
   <body>
@@ -11708,24 +11725,31 @@ input.entry-note-input{border-radius:999px!important}
       ? { id: "__new__", type: entryType, category: editingCategory, note: creatingNote }
       : state.transactions.find((i) => i.id === editingTransactionId);
     if (!record) return "";
-    const cats = [...new Set([record.category, ...(record.type === "income" ? state.incomeCategories : EXPENSE_CATEGORIES)])].filter(Boolean);
+    // 类目顺序固定，「其他」永远放最后（bu 2026-12-26）
+    const baseCats = record.type === "income" ? state.incomeCategories : EXPENSE_CATEGORIES;
+    const cats = [...new Set([...baseCats, record.category])].filter(Boolean)
+      .sort((a, b) => (a === "其他" ? 1 : 0) - (b === "其他" ? 1 : 0));
     const keys = ["1","2","3","4","5","6","7","8","9",".","0","⌫"];
     return `
       <div class="ledger-sheet-backdrop" data-cancel-record></div>
       <section class="ledger-edit-sheet" data-record-edit="${record.id}" aria-label="编辑流水">
         <div class="sheet-grab"></div>
-        <div class="sheet-amount-row"><span>¥</span><strong data-edit-amount-display>${escapeHtml(editingAmount || "0")}</strong></div>
+        <div class="sheet-top-row">
+          <input class="sheet-note" type="text" maxlength="120" data-edit-note value="${escapeAttribute(record.note)}" aria-label="备注">
+          <div class="sheet-amount-row"><span>¥</span><strong data-edit-amount-display>${escapeHtml(editingAmount || "0")}</strong></div>
+        </div>
         <div class="sheet-cat-grid">
           ${cats.map((c) => `<button type="button" class="sheet-cat${c === editingCategory ? " is-active" : ""}" data-edit-cat="${escapeAttribute(c)}">${categoryIcon(c, record.type)}<span>${escapeHtml(c)}</span></button>`).join("")}
         </div>
-        <input class="sheet-note" type="text" maxlength="120" data-edit-note value="${escapeAttribute(record.note)}" aria-label="备注">
-        <div class="sheet-keypad">
-          ${keys.map((k) => `<button type="button" data-key="${k}">${k}</button>`).join("")}
-        </div>
-        <div class="sheet-actions">
-          ${creatingEntry ? "" : `<button type="button" data-delete-record="${record.id}">删除</button>`}
-          <button type="button" data-cancel-record>取消</button>
-          <button type="button" class="sheet-save" data-save-record="${record.id}">保存</button>
+        <div class="sheet-bottom-row">
+          <div class="sheet-keypad">
+            ${keys.map((k) => `<button type="button" data-key="${k}">${k}</button>`).join("")}
+          </div>
+          <div class="sheet-actions">
+            ${creatingEntry ? "" : `<button type="button" data-delete-record="${record.id}">删除</button>`}
+            <button type="button" data-cancel-record>取消</button>
+            <button type="button" class="sheet-save" data-save-record="${record.id}">保存</button>
+          </div>
         </div>
       </section>`;
   }
