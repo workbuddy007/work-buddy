@@ -6333,6 +6333,18 @@ input.entry-note-input{border-radius:999px!important}
 .sheet-actions button{flex:1;padding:0;border-radius:10px;font-size:14px}
 .sheet-actions .sheet-save{flex:2.2;font-size:16px}
 
+/* v79 AI settings in assistant panel (bu 2026-12-26) */
+.ai-settings-btn{width:32px;height:32px;border:0;border-radius:999px;background:#e7f4d6;color:#2e5a42;display:grid;place-items:center;padding:0}
+.ai-settings-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.ai-settings{margin:0 12px 8px;padding:12px;border-radius:16px;background:#f4f9ee;border:1px solid #d8e6cc;display:grid;gap:8px}
+.ai-settings[hidden]{display:none}
+.ai-settings label{display:grid;gap:4px;font-size:13px;color:#2e5a42}
+.ai-settings input{height:40px;border-radius:999px;border:1.5px solid #c2e2a6;background:#fff;color:#2e5a42;-webkit-text-fill-color:#2e5a42;padding:0 14px;font-size:16px;box-sizing:border-box;width:100%}
+.ai-settings-row{display:flex;align-items:center;gap:8px}
+.ai-settings-row button{height:36px;border-radius:999px;border:1.5px solid #c2e2a6;background:#a8dc8a;color:#2e5a42;padding:0 16px;font-size:14px}
+.ai-settings-row .ai-clear{background:#fff}
+.ai-status{font-size:13px;color:#5b7a66}
+
 </style>
   </head>
   <body>
@@ -15984,22 +15996,234 @@ input.entry-note-input{border-radius:999px!important}
     list.scrollTop = list.scrollHeight;
   }
 
+  /* ---------- AI 助手（bu 2026-12-26：「我要的就是ai助手」） ----------
+     bu 自己的模型：腾讯云 TokenPlan，OpenAI 兼容 chat/completions。
+     API Key 只存 bu 本机 localStorage，不硬编码、不上传别处。
+     有 Key 走 AI 分类/回复；无 Key 或 AI 失败回退本地规则/原对话。 */
+  const AI_DEFAULTS = { base: "https://api.lkeap.cloud.tencent.com/plan/v3", model: "tc-code-latest", key: "" };
+  const AI_STORE = "slowgrowth-ai-settings";
+
+  function aiSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(AI_STORE) || "{}");
+      return { ...AI_DEFAULTS, ...saved };
+    } catch { return { ...AI_DEFAULTS }; }
+  }
+  function saveAiSettings(next) {
+    try { localStorage.setItem(AI_STORE, JSON.stringify(next)); } catch { /* 本机存不了就本次有效 */ }
+  }
+
+  function aiSystemPrompt() {
+    const today = dateKey(new Date());
+    return `你是「慢慢成长」App 的助手发芽，帮用户把一句话分类记录到对应模块，或正常聊天回复。
+今天是 ${today}。只返回一个 JSON 对象，不要 markdown、不要解释，格式：
+{"module":"ledger|home|diary|review|chat","reply":"一句简短中文回复","data":{}}
+各模块 data：
+- ledger 记账：{"type":"expense或income","amount":数字,"category":"餐饮/交通/购物/日用/居住/娱乐/医疗/学习/其他/工资/兼职/收入","note":"备注"}。没说金额就用 chat 问金额，不要编。
+- home 计划任务：{"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空字符串"}
+- diary 日记：{"quadrant":"ate吃了什么/did做了什么/thoughts碎碎念/gratitude感恩","content":"原文内容"}
+- review 复盘：{"field":"goal目标/result结果/analysis分析/improvement改进","content":"原文内容"}
+- chat 闲聊提问：data 为 {}，reply 正常回答。
+分类例子：坐车花了3→ledger交通3；食物20→ledger餐饮20；明天9点剪视频→home；今天心情很好→diary thoughts；学到了要早睡→review improvement。`;
+  }
+
+  function normalizeAi(parsed, originalText) {
+    if (!parsed || typeof parsed !== "object") return null;
+    const d = parsed.data || {};
+    const reply = clean(parsed.reply || "");
+    if (parsed.module === "ledger") {
+      const amount = Number(d.amount);
+      if (!(amount > 0)) return { chat: reply || "金额是多少？告诉我我记上。" };
+      const income = d.type === "income";
+      const cats = income ? ["工资", "兼职", "收入"] : EXPENSE_CATEGORIES;
+      const category = cats.includes(d.category) ? d.category : (income ? "收入" : "其他");
+      const note = clean(d.note || "") || (category === "其他" ? "" : category);
+      return {
+        module: "ledger", moduleLabel: "记账",
+        summary: `${income ? "收入" : "支出"} ¥${amount.toFixed(2)} · ${category}`,
+        data: { type: income ? "income" : "expense", amount, note: note.slice(0, 60), category, createdAt: Date.now() },
+      };
+    }
+    if (parsed.module === "home") {
+      const name = clean(d.name || "");
+      if (!name) return { chat: reply || "要记什么任务？" };
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : dateKey(new Date());
+      const time = /^\d{2}:\d{2}$/.test(d.time || "") ? d.time : "";
+      return {
+        module: "home", moduleLabel: "计划任务",
+        summary: `${name} · ${date.slice(5).replace("-", "月")}日${time ? ` ${time}` : ""}`,
+        data: { name: name.slice(0, 80), date, ...(time ? { time } : {}) },
+      };
+    }
+    if (parsed.module === "diary") {
+      const quadrant = ["ate", "did", "thoughts", "gratitude"].includes(d.quadrant) ? d.quadrant : "thoughts";
+      const content = clean(d.content || "") || clean(originalText);
+      if (!content) return null;
+      return { module: "diary", moduleLabel: "日记", summary: content, data: { quadrant, content: content.slice(0, 500) } };
+    }
+    if (parsed.module === "review") {
+      const field = ["goal", "result", "analysis", "improvement"].includes(d.field) ? d.field : "analysis";
+      const content = clean(d.content || "") || clean(originalText);
+      if (!content) return null;
+      return { module: "review", moduleLabel: "复盘", summary: content, data: { field, content: content.slice(0, 500) } };
+    }
+    return { chat: reply || "嗯，我在。" };
+  }
+
+  async function askAi(text) {
+    const s = aiSettings();
+    if (!s.key) throw new Error("no-key");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      const res = await fetch(`${String(s.base).replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.key}` },
+        body: JSON.stringify({
+          model: s.model,
+          temperature: 0.2,
+          messages: [
+            { role: "system", content: aiSystemPrompt() },
+            { role: "user", content: text },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`AI 接口 ${res.status}`);
+      const json = await res.json();
+      const content = json?.choices?.[0]?.message?.content || "";
+      const match = String(content).match(/\{[\s\S]*\}/);
+      if (!match) throw new Error("AI 回复看不懂");
+      const item = normalizeAi(JSON.parse(match[0]), text);
+      if (!item) throw new Error("AI 回复看不懂");
+      return item;
+    } finally { clearTimeout(timer); }
+  }
+
+  async function recordWithAi(panel, form, originalText) {
+    const list = panel.querySelector(".sprout-messages");
+    if (!list) return;
+    const userBubble = appendBubble(list, "user", `<p>${esc(originalText)}</p>`);
+    const bubble = appendBubble(list, "assistant", `<p>想一下…</p>`);
+    let item;
+    try {
+      item = await askAi(originalText);
+    } catch {
+      item = classify(originalText); // AI 失败回退本地规则
+      if (!item) {
+        // 本地也分不了：撤掉气泡，交回发芽原对话
+        userBubble.remove(); bubble.remove();
+        const input = form.elements.message;
+        input.value = originalText;
+        form.dataset.aiBypass = "1";
+        form.requestSubmit();
+        return;
+      }
+    }
+    if (item.chat) {
+      bubble.innerHTML = `<p>${esc(item.chat)}</p>`;
+      list.scrollTop = list.scrollHeight;
+      return;
+    }
+    try {
+      const { result, undo } = await commit(item);
+      if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
+      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo">撤销</button></p>`;
+      bubble.querySelector(".assistant-undo").addEventListener("click", async (event) => {
+        event.currentTarget.disabled = true;
+        try {
+          const r = await undo();
+          if (!r?.ok && !r?.verified) throw new Error(r?.error || "撤销失败");
+          bubble.innerHTML = `<p>已撤销。</p>`;
+        } catch (error) {
+          bubble.innerHTML = `<p>没撤销掉：${esc(error.message || "撤销失败")}。</p>`;
+        }
+        list.scrollTop = list.scrollHeight;
+      });
+    } catch (error) {
+      bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
+    }
+    list.scrollTop = list.scrollHeight;
+  }
+
+  /* ---------- AI 设置界面（助手面板齿轮） ---------- */
+
+  function injectAiSettings(panel) {
+    if (!panel || panel.querySelector(".ai-settings-btn")) return;
+    const actions = panel.querySelector(".sprout-header-actions");
+    if (!actions) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ai-settings-btn";
+    btn.setAttribute("aria-label", "AI 设置");
+    btn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"></path></svg>`;
+    actions.prepend(btn);
+    const box = document.createElement("div");
+    box.className = "ai-settings";
+    box.hidden = true;
+    const s = aiSettings();
+    box.innerHTML = `
+      <label>API 地址<input class="ai-base" type="url" autocomplete="off" value="${esc(s.base)}"></label>
+      <label>模型<input class="ai-model" type="text" autocomplete="off" value="${esc(s.model)}"></label>
+      <label>API Key<input class="ai-key" type="password" autocomplete="off" placeholder="${s.key ? "已保存，留空不改" : "填你的 Key"}"></label>
+      <div class="ai-settings-row">
+        <button type="button" class="ai-save">保存</button>
+        <button type="button" class="ai-clear">清除 Key</button>
+        <span class="ai-status">${s.key ? "AI 已开" : "未填 Key，用本地规则"}</span>
+      </div>`;
+    panel.querySelector(".sprout-header")?.after(box);
+    btn.addEventListener("click", () => { box.hidden = !box.hidden; });
+    box.querySelector(".ai-save").addEventListener("click", () => {
+      const cur = aiSettings();
+      const keyInput = box.querySelector(".ai-key").value.trim();
+      const next = {
+        base: box.querySelector(".ai-base").value.trim() || AI_DEFAULTS.base,
+        model: box.querySelector(".ai-model").value.trim() || AI_DEFAULTS.model,
+        key: keyInput || cur.key,
+      };
+      saveAiSettings(next);
+      box.querySelector(".ai-key").value = "";
+      box.querySelector(".ai-key").placeholder = next.key ? "已保存，留空不改" : "填你的 Key";
+      box.querySelector(".ai-status").textContent = next.key ? "AI 已开" : "未填 Key，用本地规则";
+    });
+    box.querySelector(".ai-clear").addEventListener("click", () => {
+      const cur = aiSettings();
+      saveAiSettings({ ...cur, key: "" });
+      box.querySelector(".ai-key").value = "";
+      box.querySelector(".ai-key").placeholder = "填你的 Key";
+      box.querySelector(".ai-status").textContent = "未填 Key，用本地规则";
+    });
+  }
+
+  new MutationObserver(() => {
+    document.querySelectorAll(".sprout-panel").forEach(injectAiSettings);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
   document.addEventListener("submit", (event) => {
     if (!event.target.matches?.(".sprout-form")) return;
+    if (event.target.dataset.aiBypass) { delete event.target.dataset.aiBypass; return; }
     const input = event.target.elements.message;
     const text = input?.value.trim();
     if (!text) return;
+    const panel = event.target.closest(".sprout-panel");
+    if (aiSettings().key && panel) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = "";
+      recordWithAi(panel, event.target, text);
+      return;
+    }
     const item = classify(text);
     if (!item) return; // 闲聊/提问：走发芽原对话
     event.preventDefault();
     event.stopPropagation();
     input.value = "";
-    const panel = event.target.closest(".sprout-panel");
     if (panel) recordDirectly(panel, text, item);
   }, true);
 
   // 供预览/自查调用
   window.__assistantClassify = classify;
+  window.__aiSettings = aiSettings;
 })();
 
 </script>
