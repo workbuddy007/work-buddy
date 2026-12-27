@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v88-doubao" />
+    <meta name="app-version" content="v89" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6382,6 +6382,26 @@ input.entry-note-input{border-radius:999px!important}
 .ai-settings-row .ai-test{background:#fff}
 .ai-settings-row{flex-wrap:wrap}
 
+/* v89 bu 2026-12-27 四件+任务条实线：
+   1) 任务条框不要虚线，实线原样（草稿/新增行也与普通任务条一致）
+   2) 记账弹窗只在打字（备注输入）时上浮不被键盘挡，用自带数字键盘不浮
+   3) 月视图放大弹窗仔细编辑 */
+.task-row.is-draft::before{border:1px solid #d7e8c5;background:#eaf2df}
+.inline-add-row::before{border:1px solid #d7e8c5;background:#eaf2df}
+.ledger-edit-sheet:focus-within{transform:translateX(-50%)}
+.ledger-edit-sheet:has(.sheet-note:focus){transform:translate(-50%,-34dvh)}
+.calendar-modal-backdrop{position:fixed;inset:0;background:rgba(46,90,66,.28);z-index:1600}
+.calendar-modal{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--keyboard-inset,0px));width:min(100%,600px);z-index:1601;background:#fff;border-radius:24px 24px 0 0;padding:18px 18px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -12px 40px rgba(47,80,60,.22);box-sizing:border-box}
+.calendar-modal-title{margin:0 0 12px;font-size:18px;color:#2e5a42;text-align:center}
+.calendar-modal input[data-calendar-input]{width:100%;box-sizing:border-box;height:54px;border:1.5px solid #c2e2a6;border-radius:16px;background:#f4f9ee;color:#2e5a42;-webkit-text-fill-color:#2e5a42;padding:0 16px;font-size:17px}
+.calendar-modal .calendar-color-palette{display:flex;gap:10px;justify-content:center;padding:16px 0 4px}
+.calendar-modal .calendar-color-palette button{width:30px;height:30px;border-radius:999px;border:2px solid transparent;padding:0}
+.calendar-modal .calendar-color-palette button.is-selected{outline:2px solid #86d18a;outline-offset:2px}
+.calendar-modal-actions{display:flex;gap:10px;margin-top:14px}
+.calendar-modal-actions button{flex:1;height:48px;border:0;border-radius:999px;background:#eef6e4;color:#557c5c;font-size:16px}
+.calendar-modal-actions .calendar-modal-save{background:#a8dc8a;color:#2e5a42;font-weight:600}
+.calendar-modal-actions .calendar-delete-event{color:#c0392b;background:#fdf0ee}
+
 </style>
   </head>
   <body>
@@ -6513,7 +6533,7 @@ input.entry-note-input{border-radius:999px!important}
       const raw = localStorage.getItem(TIMELINE_SCALE_KEY);
       if (raw == null || raw === "") return 1;
       const value = Number(raw);
-      return Number.isFinite(value) ? Math.max(0.7, Math.min(6, value)) : 1;
+      return Number.isFinite(value) ? Math.max(0.6, Math.min(2.4, value)) : 1;
     } catch (error) {
       return 1;
     }
@@ -6534,6 +6554,24 @@ input.entry-note-input{border-radius:999px!important}
     } catch (error) {
       // 当前页面继续使用本次缩放值。
     }
+  }
+
+  // v89 拉伸整个时间轴（bu：「滑动时间轴的轴没有实现拉伸」）：
+  // 以前 scale 只改内边距、区块高度固定，滑了几乎没变化。
+  // 现在时段区块高度 = 基准高 × scale，刻度随实际位置重算，整轴真拉长/缩短。
+  function applyTimelineScale() {
+    timelineScale = Math.max(0.6, Math.min(2.4, timelineScale));
+    elements.timeline.style.setProperty("--timeline-scale", String(timelineScale));
+    elements.timeline.querySelectorAll(".timeline-period").forEach((section) => {
+      const base = Number(section.dataset.baseHeight) || 0;
+      if (base) section.style.minHeight = `${Math.round(base * timelineScale)}px`;
+    });
+    updateTimelineLine();
+  }
+  function isAxisSwipeStart(clientX, target) {
+    if (target?.closest?.(".timeline-hour-tick, .period-dot")) return true;
+    const rect = elements.timeline.getBoundingClientRect();
+    return clientX - rect.left <= 72; // 左侧轴列（刻度/圆点）上滑动才拉伸，其余位置正常滚动/拖任务
   }
 
   function createId(prefix) {
@@ -6904,9 +6942,10 @@ input.entry-note-input{border-radius:999px!important}
       section.dataset.periodId = period.id;
       section.setAttribute("aria-label", period.name);
       // 区块高度与时段时长成比例，保证每小时刻度间距全天统一
-      section.style.minHeight = `${Math.round(
+      section.dataset.baseHeight = String(Math.round(
         (periodDuration(period) / 60) * timelinePxPerHour(),
-      )}px`;
+      ));
+      section.style.minHeight = `${Math.round(Number(section.dataset.baseHeight) * timelineScale)}px`;
 
       section.append(createPeriodRow(period));
 
@@ -7674,15 +7713,8 @@ input.entry-note-input{border-radius:999px!important}
         if (Math.abs(deltaY) > 6 && Math.abs(deltaY) > Math.abs(deltaX)) {
           timeSwipe.moved = true;
           event.preventDefault();
-          timelineScale = Math.max(
-            0.7,
-            Math.min(6, timeSwipe.startScale * Math.exp(deltaY / 260)),
-          );
-          elements.timeline.style.setProperty(
-            "--timeline-scale",
-            String(timelineScale),
-          );
-          updateTimelineLine();
+          timelineScale = timeSwipe.startScale * Math.exp(deltaY / 420);
+          applyTimelineScale();
         }
       }
       if (!dragState || event.pointerId !== dragState.pointerId) return;
@@ -7742,7 +7774,8 @@ input.entry-note-input{border-radius:999px!important}
       const touch = event.touches[0];
       if (
         event.target.closest(".task-checkbox") ||
-        isTimelineEditingTarget(event.target)
+        isTimelineEditingTarget(event.target) ||
+        !isAxisSwipeStart(touch.clientX, event.target)
       ) {
         return;
       }
@@ -7771,12 +7804,8 @@ input.entry-note-input{border-radius:999px!important}
           ratio >= 1
             ? timelinePinch.startScale * (1 + (ratio - 1) * 3)
             : timelinePinch.startScale * ratio;
-        timelineScale = Math.max(
-          0.45,
-          Math.min(6, nextScale),
-        );
-        elements.timeline.style.setProperty("--timeline-scale", String(timelineScale));
-        updateTimelineLine();
+        timelineScale = nextScale;
+        applyTimelineScale();
         return;
       }
       if (touchDragState && event.touches.length === 1) {
@@ -7809,15 +7838,8 @@ input.entry-note-input{border-radius:999px!important}
       if (Math.abs(deltaY) <= 6 || Math.abs(deltaY) <= Math.abs(deltaX)) return;
       event.preventDefault();
       touchTimeSwipe.moved = true;
-      timelineScale = Math.max(
-        0.7,
-        Math.min(6, touchTimeSwipe.startScale * Math.exp(deltaY / 220)),
-      );
-      elements.timeline.style.setProperty(
-        "--timeline-scale",
-        String(timelineScale),
-      );
-      updateTimelineLine();
+      timelineScale = touchTimeSwipe.startScale * Math.exp(deltaY / 420);
+      applyTimelineScale();
     },
     { passive: false },
   );
@@ -8085,7 +8107,9 @@ input.entry-note-input{border-radius:999px!important}
       document.documentElement.classList.toggle("keyboard-open", inset > 24);
       updateTimelineLine();
       const active = document.activeElement;
-      if (active?.matches("input, textarea, [contenteditable='true']")) {
+      // v89 数字键盘不浮（bu）：金额等数字输入不滚到中央，打字输入才上浮不被挡
+      if (active?.matches("input, textarea, [contenteditable='true']")
+        && !active.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount]")) {
         requestAnimationFrame(() =>
           active.scrollIntoView({ behavior: "smooth", block: "center" }),
         );
@@ -8156,6 +8180,7 @@ input.entry-note-input{border-radius:999px!important}
     ) {
       return;
     }
+    if (target.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount]")) return;
     const reveal = () =>
       target.scrollIntoView({ behavior: "smooth", block: "center" });
     requestAnimationFrame(reveal);
@@ -8532,7 +8557,8 @@ input.entry-note-input{border-radius:999px!important}
             <div class="calendar-grid">${cells}</div>
           </div>
         </div>
-      </section>`;
+      </section>
+      ${renderCalendarModal()}`;
   }
 
   function renderCalendarDay(date, displayedMonth) {
@@ -8572,16 +8598,25 @@ input.entry-note-input{border-radius:999px!important}
         data-calendar-date="${dateKey}" aria-label="${date.getMonth() + 1}月${date.getDate()}日，${items.length}项计划">
         <button class="calendar-day-number" type="button" data-calendar-add="${dateKey}" aria-label="在${date.getMonth() + 1}月${date.getDate()}日添加事项">${date.getDate()}</button>
         <div class="calendar-events">${events}</div>
-        ${calendarAddDate === dateKey || editingItem ? renderCalendarEditor(dateKey, editingItem) : ""}
       </div>`;
   }
 
-  function renderCalendarEditor(dateKey, item = null) {
-    const colorId = item?.color || calendarDraftColor || state.recentColors?.[0] || EVENT_COLORS[0].id;
+  // v89 月视图放大弹窗编辑（bu：「编辑某个日期之后可以放大，或者有个放大弹窗
+  // 可以仔细编辑」）：不再挤在日期格子里，点日期/事项弹大弹窗仔细编辑。
+  function renderCalendarModal() {
+    const editingItem = calendarEditingId
+      ? state.items.find((entry) => entry.id === calendarEditingId)
+      : null;
+    const dateKey = editingItem?.scope || calendarAddDate;
+    if (!dateKey) return "";
+    const colorId = editingItem?.color || calendarDraftColor || state.recentColors?.[0] || EVENT_COLORS[0].id;
+    const [, month, day] = dateKey.split("-").map(Number);
     return `
-      <div class="calendar-inline-editor" data-calendar-editor="${dateKey}">
+      <div class="calendar-modal-backdrop" data-calendar-modal-backdrop></div>
+      <section class="calendar-modal calendar-inline-editor" data-calendar-editor="${dateKey}" aria-label="编辑${month}月${day}日事项">
+        <h3 class="calendar-modal-title">${month}月${day}日</h3>
         <input type="text" maxlength="200" data-calendar-input
-          value="${escapeAttribute(item?.text || calendarDraftText)}" aria-label="输入日历事项">
+          value="${escapeAttribute(editingItem?.text || calendarDraftText)}" aria-label="输入日历事项">
         <div class="calendar-color-palette" data-calendar-color-palette>
           ${EVENT_COLORS.map(
             (color) => `<button type="button" data-calendar-color="${color.id}"
@@ -8590,9 +8625,13 @@ input.entry-note-input{border-radius:999px!important}
               aria-label="${color.label}"></button>`,
           ).join("")}
         </div>
-        ${item ? `<button type="button" class="calendar-delete-event"
-          data-delete-calendar-event="${item.id}">删除</button>` : ""}
-      </div>`;
+        <div class="calendar-modal-actions">
+          ${editingItem ? `<button type="button" class="calendar-delete-event"
+            data-delete-calendar-event="${editingItem.id}">删除</button>` : ""}
+          <button type="button" class="calendar-modal-cancel" data-calendar-cancel>取消</button>
+          <button type="button" class="calendar-modal-save" data-calendar-save>保存</button>
+        </div>
+      </section>`;
   }
 
   function eventColor(item) {
@@ -8891,9 +8930,7 @@ input.entry-note-input{border-radius:999px!important}
 
   function focusCalendarEditor(dateKey) {
     requestAnimationFrame(() => {
-      const input = planWorkspace.querySelector(
-        `[data-calendar-date="${dateKey}"] [data-calendar-input]`,
-      );
+      const input = planWorkspace.querySelector("[data-calendar-input]");
       input?.focus();
       input?.select();
     });
@@ -8959,8 +8996,9 @@ input.entry-note-input{border-radius:999px!important}
       }
     }
     saveState();
-    const palette = planWorkspace.querySelector("[data-calendar-color-palette]");
-    if (palette) palette.hidden = true;
+    planWorkspace.querySelectorAll("[data-calendar-color]").forEach((btn) => {
+      btn.classList.toggle("is-selected", btn.dataset.calendarColor === colorId);
+    });
   }
 
   function commitCalendarEditor() {
@@ -9308,6 +9346,17 @@ input.entry-note-input{border-radius:999px!important}
       return;
     }
 
+    if (event.target.closest("[data-calendar-save]")) {
+      commitCalendarEditor();
+      return;
+    }
+    if (event.target.closest("[data-calendar-cancel], [data-calendar-modal-backdrop]")) {
+      calendarAddDate = null;
+      calendarEditingId = null;
+      calendarDraftText = "";
+      renderPlan();
+      return;
+    }
     const calendarDelete = event.target.closest("[data-delete-calendar-event]");
     if (calendarDelete) {
       deleteCalendarItem(calendarDelete.dataset.deleteCalendarEvent);
@@ -9399,8 +9448,7 @@ input.entry-note-input{border-radius:999px!important}
         renderPlan();
       } else if (event.key === "Enter") {
         event.preventDefault();
-        const dateKey = commitCalendarEditor();
-        if (dateKey) beginCalendarAdd(dateKey);
+        commitCalendarEditor();
       }
       return;
     }
@@ -15034,16 +15082,37 @@ input.entry-note-input{border-radius:999px!important}
     };
   }
 
-  function parseDiary(text) {
+  // v89 记日记指令剥离（bu 截图：「看完了《功夫熊猫4》记到日记里面的做了什么」
+  // 整句被记进碎碎念）：指令词不进正文，明确说的象限优先。
+  const DIARY_QUADRANTS = { "做了什么": "did", "吃了什么": "ate", "碎碎念": "thoughts", "感恩": "gratitude" };
+  function stripDiaryInstruction(text) {
+    let content = clean(text);
     let quadrant = null;
-    if (/吃了|喝了|早餐|午餐|晚餐|夜宵|好吃|味道/.test(text)) quadrant = "ate";
-    else if (/感恩|感谢|谢谢/.test(text)) quadrant = "gratitude";
-    else if (/心情|开心|难过|累|烦|焦虑|治愈|碎碎念|感觉|今天发生|想说/.test(text)) quadrant = "thoughts";
-    else if (/^今天(?:我)?(?:去|做|学|练|剪|录|写|玩|逛|见|跑)/.test(text)) quadrant = "did";
-    else if (/日记/.test(text)) quadrant = "thoughts";
+    const target = content.match(/(?:记到|记进|写到|写进|放到|放进|记在|写在)?日记(?:里面|里|中)?(?:的)?(做了什么|吃了什么|碎碎念|感恩)/)
+      || content.match(/(?:记到|记进|写到|写进|放到|放进)(做了什么|吃了什么|碎碎念|感恩)/);
+    if (target) quadrant = DIARY_QUADRANTS[target[1]];
+    content = content
+      .replace(/(?:帮我|给我|我说)?(?:记到|记进|写到|写进|放到|放进|记在|写在)日记(?:里面|里|中)?(?:的)?(?:做了什么|吃了什么|碎碎念|感恩)?/g, " ")
+      .replace(/(?:帮我|给我|我说)?(?:记到|记进|写到|写进|放到|放进)(?:做了什么|吃了什么|碎碎念|感恩)/g, " ")
+      .replace(/^(?:日记|碎碎念|做了什么|吃了什么|感恩)[:：]\s*/, " ")
+      .replace(/\s+/g, " ");
+    return { quadrant, content: clean(content) };
+  }
+
+  function parseDiary(text) {
+    const stripped = stripDiaryInstruction(text);
+    let quadrant = stripped.quadrant;
+    const content = stripped.content;
+    if (!content) return null; // 只有「记到日记」没内容：不记，交回对话问记什么
+    if (!quadrant) {
+      if (/吃了|喝了|早餐|午餐|晚餐|夜宵|好吃|味道/.test(content)) quadrant = "ate";
+      else if (/感恩|感谢|谢谢/.test(content)) quadrant = "gratitude";
+      else if (/心情|开心|难过|累|烦|焦虑|治愈|碎碎念|感觉|今天发生|想说/.test(content)) quadrant = "thoughts";
+      else if (/看完|做完|去了|玩了|逛了|学了|练了|剪了|录了|写了|跑了|见了|完成|参加|打了|听了|读了|买了|吃了/.test(content)
+        || /^今天(?:我)?(?:去|做|学|练|剪|录|写|玩|逛|见|跑|看)/.test(content)) quadrant = "did";
+      else if (/日记/.test(text)) quadrant = "thoughts";
+    }
     if (!quadrant) return null;
-    const content = clean(text.replace(/^(?:日记|碎碎念)[:：]?\s*/, ""));
-    if (!content) return null;
     const labels = { ate: "吃了什么", did: "做了什么", thoughts: "碎碎念", gratitude: "感恩" };
     return {
       module: "diary", moduleLabel: "日记",
@@ -15070,7 +15139,7 @@ input.entry-note-input{border-radius:999px!important}
   function classify(text) {
     const t = clean(text);
     if (!t || t.length < 2) return null;
-    if (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么/.test(t) && !/花了|买了|工资/.test(t)) return null; // 提问走对话
+    if (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋/.test(t) && !/花了|买了|工资/.test(t)) return null; // 提问走对话
     return parseLedger(t) || parseReview(t) || parseTask(t) || parseDiary(t);
   }
 
@@ -15114,7 +15183,7 @@ input.entry-note-input{border-radius:999px!important}
   function receiptText(item) {
     if (item.module === "ledger") return `已记到记账 ¥${item.data.amount} · ${item.data.category}`;
     if (item.module === "home") return `已记到计划任务：${item.summary}`;
-    if (item.module === "diary") return `已记到日记：${item.data.content}`;
+    if (item.module === "diary") { const labels = { ate: "吃了什么", did: "做了什么", thoughts: "碎碎念", gratitude: "感恩" }; return `已记到日记·${labels[item.data.quadrant] || "日记"}：${item.data.content}`; }
     return `已记到复盘：${item.data.content}`;
   }
 
@@ -15210,7 +15279,7 @@ input.entry-note-input{border-radius:999px!important}
      * 工资/兼职/收入：发工资、兼职报酬、奖金、红包、报销、退款等进账。
    - note 填简述，可为类目名或具体物品。
 2. home 计划任务：安排/待办/提醒/带日期或时间的行动，data：{"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空字符串"}
-3. diary 日记：记录感受、吃了什么、做了什么、感恩，data：{"quadrant":"ate|did|thoughts|gratitude","content":"原文内容"}
+3. diary 日记：记录感受、吃了什么、做了什么、感恩，data：{"quadrant":"ate|did|thoughts|gratitude","content":"去掉指令词后的正文"}\n   - 「记到日记/记到日记里面的做了什么/放到碎碎念」这类是指令，不是正文，content 里绝不能带指令词；用户明确说了象限就用那个象限。\n   - 例：「看完了《功夫熊猫4》记到日记里面的做了什么」→ {"module":"diary","reply":"已记到日记·做了什么","data":{"quadrant":"did","content":"看完了《功夫熊猫4》"}}；只说「记到日记」没内容 → module=chat 问「记什么？」。
 4. review 复盘：总结、反思、学到了、改进，data：{"field":"goal|result|analysis|improvement","content":"原文内容"}
 5. chat 闲聊提问：data 为 {}，reply 正常回答；若识别到消费类目但缺金额，reply 里点明类目并询问金额。
 
@@ -15251,9 +15320,13 @@ input.entry-note-input{border-radius:999px!important}
       };
     }
     if (parsed.module === "diary") {
-      const quadrant = ["ate", "did", "thoughts", "gratitude"].includes(d.quadrant) ? d.quadrant : "thoughts";
-      const content = clean(d.content || "") || clean(originalText);
-      if (!content) return null;
+      // v89：AI 返回也再剥一遍指令词，原文明确象限优先于 AI 猜的
+      const fromOriginal = stripDiaryInstruction(originalText);
+      const fromAi = stripDiaryInstruction(d.content || "");
+      const content = fromAi.content || fromOriginal.content;
+      if (!content) return { chat: reply || "记什么？告诉我我就记到日记。" };
+      const quadrant = fromOriginal.quadrant
+        || (["ate", "did", "thoughts", "gratitude"].includes(d.quadrant) ? d.quadrant : "thoughts");
       return { module: "diary", moduleLabel: "日记", summary: content, data: { quadrant, content: content.slice(0, 500) } };
     }
     if (parsed.module === "review") {
@@ -15502,11 +15575,22 @@ input.entry-note-input{border-radius:999px!important}
       return;
     }
     const item = classify(text);
+    if (!item && panel && /记[到进]日记|写[到进]日记/.test(text) && !stripDiaryInstruction(text).content) {
+      const list = panel.querySelector(".sprout-messages");
+      if (list) {
+        appendBubble(list, "user", `<p>${esc(text)}</p>`);
+        appendBubble(list, "assistant", `<p>记什么？告诉我我就记到日记。</p>`);
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = "";
+        return;
+      }
+    }
     if (!item) {
       // v87 兜底：命中消费类目但没说金额（如「买了个盐焗鸡」），
       // 明确回一句已识别的类目并询问金额，而不是静默交回对话让人觉得没认出来。
       const hit = CATEGORY_KEYWORDS.find(([, re]) => re.test(text));
-      if (hit && panel && !/[?？]|多少|有没有|怎么样|是什么|为什么|怎么/.test(text)) {
+      if (hit && panel && !/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋/.test(text)) {
         const list = panel.querySelector(".sprout-messages");
         if (list) {
           appendBubble(list, "user", `<p>${esc(text)}</p>`);
