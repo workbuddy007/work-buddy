@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v93" />
+    <meta name="app-version" content="v94" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14896,10 +14896,22 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       .replace(/\s+/g, " ");
     return { quadrant, content: clean(content).replace(/^[:：,，、\s]+/, "") };
   }
+  // v94 提问/抱怨不记（bu：「你干嘛放到碎碎念」被记进碎碎念）：
+  // 只有明确记录指令（记/记录/写…+象限+正文）才写日记，抱怨句永不写入。
+  function isComplaintOrQuestion(text) {
+    const t = clean(text);
+    if (/^(?:你|您)?(?:干嘛|为什么|怎么回事|咋回事|凭什么)/.test(t)) return true;
+    if (/放错|记错|写错|不是(?:让你|叫你|说记|说放)|谁让你|我没让你|又(?:放到|记到|写到|放进)/.test(t)) return true;
+    if (/[?？]\s*$/.test(t) && !new RegExp(`${DIARY_VERB}(?:到|进|在)?(?:日记)?(?:里面|里|中)?(?:的)?${DIARY_LABEL}[:：]`).test(t)) return true;
+    return false;
+  }
   function explicitDiaryItem(text) {
-    if (/[?？]|为什么|怎么|干嘛|咋/.test(text)) return null;
+    if (isComplaintOrQuestion(text)) return null;
+    if (/[?？]|为什么|怎么|干嘛|咋/.test(text)
+      && !new RegExp(`(?:记录|记一下|记上|写一下)${DIARY_LABEL}[:：]`).test(text)) return null;
     const stripped = stripDiaryInstruction(text);
     if (!stripped.quadrant || !stripped.content) return null;
+    if (/^(?:你|您)?(?:干嘛|为什么|怎么|咋)/.test(stripped.content)) return null;
     return parseDiary(text);
   }
 
@@ -14943,6 +14955,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   function classify(text) {
     const t = clean(text);
     if (!t || t.length < 2) return null;
+    if (isComplaintOrQuestion(t)) return null; // 抱怨/提问不记
     if (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋/.test(t) && !/花了|买了|工资/.test(t)) return null; // 提问走对话
     return parseLedger(t) || parseReview(t) || parseTask(t) || parseDiary(t);
   }
@@ -15116,6 +15129,8 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     // v90：原文明确说了日记象限（如「记录做了什么：…」），不听 AI 猜成闲聊/碎碎念，直接记
     const explicit = explicitDiaryItem(originalText || "");
     if (explicit) return explicit;
+    // v94 豆包把抱怨/提问判成日记也不写，只回复
+    if (isComplaintOrQuestion(originalText || "")) return { chat: "抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。" };
     if (!parsed || typeof parsed !== "object") return null;
     const d = parsed.data || {};
     const reply = clean(parsed.reply || "");
@@ -15413,6 +15428,18 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       input.value = "";
       recordDirectly(panel, text, explicitDiary);
       return;
+    }
+    // v94 抱怨/提问本地直接回复，不走豆包、不写入任何模块
+    if (panel && isComplaintOrQuestion(text)) {
+      const list = panel.querySelector(".sprout-messages");
+      if (list) {
+        appendBubble(list, "user", `<p>${esc(text)}</p>`);
+        appendBubble(list, "assistant", `<p>抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。</p>`);
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = "";
+        return;
+      }
     }
     if (aiSettings().key && panel && !aiDown) {
       event.preventDefault();
