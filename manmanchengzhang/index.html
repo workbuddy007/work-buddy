@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v89" />
+    <meta name="app-version" content="v90" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15085,18 +15085,32 @@ input.entry-note-input{border-radius:999px!important}
   // v89 记日记指令剥离（bu 截图：「看完了《功夫熊猫4》记到日记里面的做了什么」
   // 整句被记进碎碎念）：指令词不进正文，明确说的象限优先。
   const DIARY_QUADRANTS = { "做了什么": "did", "吃了什么": "ate", "碎碎念": "thoughts", "感恩": "gratitude" };
+  // v90 bu 实测「记录做了什么」这类说法漏记：指令动词放宽（记录/记一下/记上…），
+  // 象限可带冒号/里面等后缀；明确说了象限就不等 AI 猜，直接本地记。
+  const DIARY_VERB = "(?:记录|记一下|记上|记到|记进|记在|写一下|写到|写进|写在|放到|放进|加到|加进|添到|存到|记|写)";
+  const DIARY_LABEL = "(做了什么|吃了什么|碎碎念|感恩)";
   function stripDiaryInstruction(text) {
     let content = clean(text);
     let quadrant = null;
-    const target = content.match(/(?:记到|记进|写到|写进|放到|放进|记在|写在)?日记(?:里面|里|中)?(?:的)?(做了什么|吃了什么|碎碎念|感恩)/)
-      || content.match(/(?:记到|记进|写到|写进|放到|放进)(做了什么|吃了什么|碎碎念|感恩)/);
+    const target = content.match(new RegExp(`${DIARY_VERB}(?:到|进|在)?日记(?:里面|里|中)?(?:的)?${DIARY_LABEL}`))
+      || content.match(new RegExp(`${DIARY_VERB}(?:到|进|在)?(?:日记)?(?:里面|里|中)?(?:的)?${DIARY_LABEL}`))
+      || content.match(new RegExp(`日记(?:里面|里|中)?(?:的)?${DIARY_LABEL}`))
+      || content.match(new RegExp(`${DIARY_LABEL}[:：]`));
     if (target) quadrant = DIARY_QUADRANTS[target[1]];
     content = content
-      .replace(/(?:帮我|给我|我说)?(?:记到|记进|写到|写进|放到|放进|记在|写在)日记(?:里面|里|中)?(?:的)?(?:做了什么|吃了什么|碎碎念|感恩)?/g, " ")
-      .replace(/(?:帮我|给我|我说)?(?:记到|记进|写到|写进|放到|放进)(?:做了什么|吃了什么|碎碎念|感恩)/g, " ")
-      .replace(/^(?:日记|碎碎念|做了什么|吃了什么|感恩)[:：]\s*/, " ")
+      .replace(new RegExp(`(?:帮我|给我|我说|请)?(?<!日)${DIARY_VERB}(?:到|进|在)?日记(?:里面|里|中)?(?:的)?${DIARY_LABEL}?(?:里面|里|中)?[:：,，]?`, "g"), " ")
+      .replace(new RegExp(`(?:帮我|给我|我说|请)?(?<!日)${DIARY_VERB}(?:到|进|在)?${DIARY_LABEL}(?:里面|里|中)?[:：,，]?`, "g"), " ")
+      .replace(new RegExp(`日记(?:里面|里|中)?(?:的)?${DIARY_LABEL}[:：,，]?`, "g"), " ")
+      .replace(new RegExp(`(?:^|今天|刚刚|刚才)${DIARY_LABEL}[:：]\\s*`), " ")
+      .replace(/^(?:今天|刚刚|刚才)?(?:日记)[:：]\s*/, " ")
       .replace(/\s+/g, " ");
-    return { quadrant, content: clean(content) };
+    return { quadrant, content: clean(content).replace(/^[:：,，、\s]+/, "") };
+  }
+  function explicitDiaryItem(text) {
+    if (/[?？]|为什么|怎么|干嘛|咋/.test(text)) return null;
+    const stripped = stripDiaryInstruction(text);
+    if (!stripped.quadrant || !stripped.content) return null;
+    return parseDiary(text);
   }
 
   function parseDiary(text) {
@@ -15292,6 +15306,9 @@ input.entry-note-input{border-radius:999px!important}
   }
 
   function normalizeAi(parsed, originalText) {
+    // v90：原文明确说了日记象限（如「记录做了什么：…」），不听 AI 猜成闲聊/碎碎念，直接记
+    const explicit = explicitDiaryItem(originalText || "");
+    if (explicit) return explicit;
     if (!parsed || typeof parsed !== "object") return null;
     const d = parsed.data || {};
     const reply = clean(parsed.reply || "");
@@ -15567,6 +15584,14 @@ input.entry-note-input{border-radius:999px!important}
     const text = input?.value.trim();
     if (!text) return;
     const panel = event.target.closest(".sprout-panel");
+    const explicitDiary = explicitDiaryItem(text);
+    if (explicitDiary && panel) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = "";
+      recordDirectly(panel, text, explicitDiary);
+      return;
+    }
     if (aiSettings().key && panel && !aiDown) {
       event.preventDefault();
       event.stopPropagation();
