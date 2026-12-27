@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v90" />
+    <meta name="app-version" content="v91" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6402,6 +6402,19 @@ input.entry-note-input{border-radius:999px!important}
 .calendar-modal-actions .calendar-modal-save{background:#a8dc8a;color:#2e5a42;font-weight:600}
 .calendar-modal-actions .calendar-delete-event{color:#c0392b;background:#fdf0ee}
 
+/* v91 bu 2026-12-27: 用记账键盘输入数字会上浮——彻底修
+   根源: v89 靠 :has(.sheet-note:focus) 上浮, 真机 WebView/旧浏览器 :has 不可靠,
+   且备注聚焦后点数字键备注未失焦, 弹窗一直浮着; dvh 随键盘变化高度也跟着跳。
+   改: 上浮只由 JS 类 .is-note-typing 控制(备注聚焦才加, 点数字键/类目先失焦备注并摘类);
+   弹窗高度改 svh 稳定单位不随键盘跳; 数字输入框不留键盘滚动边距, 页面不被顶起。 */
+.ledger-edit-sheet{height:calc(52svh + 36px);max-height:calc(52svh + 36px)}
+.ledger-edit-sheet:focus-within{transform:translateX(-50%)}
+.ledger-edit-sheet:has(.sheet-note:focus){transform:translateX(-50%)}
+.ledger-edit-sheet.is-note-typing{transform:translateX(-50%)} /* bu 2026-12-27 澄清: 弹窗整体不要上浮, 备注打字也不浮 */
+input[inputmode="decimal"],input[inputmode="numeric"]{scroll-margin-bottom:0}
+html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
+.sheet-keypad button,.sheet-cat{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+
 </style>
   </head>
   <body>
@@ -8105,11 +8118,13 @@ input.entry-note-input{border-radius:999px!important}
       );
       document.documentElement.style.setProperty("--keyboard-inset", `${inset}px`);
       document.documentElement.classList.toggle("keyboard-open", inset > 24);
+      document.documentElement.classList.toggle("numeric-keyboard",
+        !!document.activeElement?.matches?.("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount]"));
       updateTimelineLine();
       const active = document.activeElement;
       // v89 数字键盘不浮（bu）：金额等数字输入不滚到中央，打字输入才上浮不被挡
       if (active?.matches("input, textarea, [contenteditable='true']")
-        && !active.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount]")) {
+        && !active.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount], .sheet-note, .calendar-modal input")) {
         requestAnimationFrame(() =>
           active.scrollIntoView({ behavior: "smooth", block: "center" }),
         );
@@ -8180,7 +8195,7 @@ input.entry-note-input{border-radius:999px!important}
     ) {
       return;
     }
-    if (target.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount]")) return;
+    if (target.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount], .sheet-note, .calendar-modal input")) return;
     const reveal = () =>
       target.scrollIntoView({ behavior: "smooth", block: "center" });
     requestAnimationFrame(reveal);
@@ -12174,6 +12189,24 @@ input.entry-note-input{border-radius:999px!important}
       }
     }
   });
+  // v91: 备注打字才上浮; 点数字键/类目前先让备注失焦并摘上浮类, 弹窗不浮
+  ledgerWorkspace.addEventListener("focusin", (event) => {
+    if (event.target.matches(".sheet-note")) {
+      event.target.closest(".ledger-edit-sheet")?.classList.add("is-note-typing");
+    }
+  });
+  ledgerWorkspace.addEventListener("focusout", (event) => {
+    if (event.target.matches(".sheet-note")) {
+      event.target.closest(".ledger-edit-sheet")?.classList.remove("is-note-typing");
+    }
+  });
+  ledgerWorkspace.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("[data-key], [data-edit-cat], [data-save-record], [data-cancel-record], [data-delete-record]")) return;
+    const sheet = event.target.closest(".ledger-edit-sheet");
+    sheet?.classList.remove("is-note-typing");
+    const note = sheet?.querySelector(".sheet-note");
+    if (note && document.activeElement === note) note.blur();
+  }, true);
   ledgerWorkspace.addEventListener("focusout", (event) => {
     if (!event.target.closest(".entry-card")) return;
     requestAnimationFrame(() => {
