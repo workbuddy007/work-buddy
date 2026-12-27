@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v92" />
+    <meta name="app-version" content="v93" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15003,6 +15003,33 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     return div;
   }
 
+  // v93 撤销只认两种：点回执的「撤销」按钮，或单独发送「撤销」。
+  // 按钮 tabindex=-1，避免回车发送下一句时误触上条回执的撤销（bu 截图「记到日记」→「已撤销」）。
+  let lastUndo = null;
+  function bindUndo(bubble, list, undo) {
+    const entry = { bubble, list, undo, done: false };
+    lastUndo = entry;
+    const btn = bubble.querySelector(".assistant-undo");
+    btn?.addEventListener("click", () => runUndo(entry));
+    return entry;
+  }
+  async function runUndo(entry) {
+    if (!entry || entry.done) return false;
+    entry.done = true;
+    if (lastUndo === entry) lastUndo = null;
+    const btn = entry.bubble.querySelector(".assistant-undo");
+    if (btn) btn.disabled = true;
+    try {
+      const r = await entry.undo();
+      if (!r?.ok && !r?.verified) throw new Error(r?.error || "撤销失败");
+      entry.bubble.innerHTML = `<p>已撤销。</p>`;
+    } catch (error) {
+      entry.bubble.innerHTML = `<p>没撤销掉：${esc(error.message || "撤销失败")}。</p>`;
+    }
+    entry.list.scrollTop = entry.list.scrollHeight;
+    return true;
+  }
+
   async function recordDirectly(panel, originalText, item) {
     const list = panel.querySelector(".sprout-messages");
     if (!list) return;
@@ -15011,18 +15038,8 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     try {
       const { result, undo } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
-      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo">撤销</button></p>`;
-      bubble.querySelector(".assistant-undo").addEventListener("click", async (event) => {
-        event.currentTarget.disabled = true;
-        try {
-          const r = await undo();
-          if (!r?.ok && !r?.verified) throw new Error(r?.error || "撤销失败");
-          bubble.innerHTML = `<p>已撤销。</p>`;
-        } catch (error) {
-          bubble.innerHTML = `<p>没撤销掉：${esc(error.message || "撤销失败")}。</p>`;
-        }
-        list.scrollTop = list.scrollHeight;
-      });
+      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`;
+      bindUndo(bubble, list, undo);
     } catch (error) {
       bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
     }
@@ -15267,18 +15284,8 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     try {
       const { result, undo } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
-      bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo">撤销</button></p>`;
-      bubble.querySelector(".assistant-undo").addEventListener("click", async (event) => {
-        event.currentTarget.disabled = true;
-        try {
-          const r = await undo();
-          if (!r?.ok && !r?.verified) throw new Error(r?.error || "撤销失败");
-          bubble.innerHTML = `<p>已撤销。</p>`;
-        } catch (error) {
-          bubble.innerHTML = `<p>没撤销掉：${esc(error.message || "撤销失败")}。</p>`;
-        }
-        list.scrollTop = list.scrollHeight;
-      });
+      bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`;
+      bindUndo(bubble, list, undo);
     } catch (error) {
       bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
     }
@@ -15374,6 +15381,31 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     const text = input?.value.trim();
     if (!text) return;
     const panel = event.target.closest(".sprout-panel");
+    // v93 单独发送「撤销」才撤销上一条；其余句子永不触发撤销
+    if (panel && /^撤销[。！!]?$/.test(text)) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = "";
+      const list = panel.querySelector(".sprout-messages");
+      if (list) {
+        appendBubble(list, "user", `<p>${esc(text)}</p>`);
+        if (lastUndo) runUndo(lastUndo);
+        else appendBubble(list, "assistant", `<p>没有可撤销的。</p>`);
+      }
+      return;
+    }
+    // v93 只说「记到日记」没内容：本地直接问记什么，不走豆包、不记、不撤销
+    if (panel && /记[到进]日记|写[到进]日记/.test(text) && !stripDiaryInstruction(text).content) {
+      const list = panel.querySelector(".sprout-messages");
+      if (list) {
+        appendBubble(list, "user", `<p>${esc(text)}</p>`);
+        appendBubble(list, "assistant", `<p>记什么？告诉我我就记到日记。</p>`);
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = "";
+        return;
+      }
+    }
     const explicitDiary = explicitDiaryItem(text);
     if (explicitDiary && panel) {
       event.preventDefault();
