@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v95" />
+    <meta name="app-version" content="v96" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6194,6 +6194,13 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 .card-sort-placeholder{background:var(--card-bg);border:2px dashed var(--card-border);border-radius:20px;box-sizing:border-box}
 @media (prefers-reduced-motion:reduce){.plan-card,.review-card{transition:none!important}}
 
+/* v96 计划/复盘调序对齐: 两页共用 card-sort.js, 样式也统一一段
+   (touch-action 平时 pan-y 可滑页, 武装/拖动中 none 锁滚动;
+   user-select none 防长按选中文字, 输入框/正文编辑区恢复可选) */
+.plan-card,.review-card{user-select:none;-webkit-user-select:none}
+.plan-card input,.plan-card textarea,.review-card textarea{user-select:text;-webkit-user-select:text}
+.plan-cards.is-sorting,.review-cards.is-sorting{user-select:none;-webkit-user-select:none}
+
 </style>
   </head>
   <body>
@@ -8023,6 +8030,221 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 })();
 
 </script>
+    <script>/* card-sort.js */
+/* v96 计划/复盘卡片调序共享模块（bu 2026-12-29：计划完全对齐复盘）
+   以复盘页原实现为基准抽出，两页共用同一套逻辑，避免改一处漏一处：
+   - 鼠标 pointer 直接拖；触屏长按 2000ms 武装（is-card-armed），
+     武装前位移 >7px 取消（= 页面滚动），武装后位移 >=7px 开始拖。
+   - FLIP 让位动画 transform .18s ease；ghost 合成层跟手，
+     placeholder 占位；touch-action/user-select 由 theme.css v96 段统一。
+   - 拖拽结束立即回调 onOrder(顺序数组) 写 localStorage，再 onFinish 重渲染；
+     拖动过的 click 在 320ms 内被吞掉，不误触编辑/添加。
+   - 同一 workspace 只绑定一次（WeakSet 守卫），切页/重渲染不重复监听：
+     监听绑在常驻 workspace 容器上，卡片靠事件委托查找，重渲染无需重绑。 */
+(() => {
+  "use strict";
+
+  const LONG_PRESS_MS = 2000;
+  const MOVE_THRESHOLD_PX = 7;
+  const FLIP_MS = 180;
+  const SUPPRESS_CLICK_MS = 320;
+  const boundWorkspaces = new WeakSet();
+
+  function attach(options) {
+    const {
+      workspace,
+      containerSelector,
+      cardSelector,
+      keyOf,
+      canStart,
+      onOrder,
+      onFinish,
+    } = options;
+    if (!workspace || boundWorkspaces.has(workspace)) {
+      return { cancel() {} };
+    }
+    boundWorkspaces.add(workspace);
+
+    let pointerDrag = null;
+    let touchDrag = null;
+    let suppressClickUntil = 0;
+
+    function movePlaceholder(drag, clientY) {
+      const container = drag.card.closest(containerSelector);
+      if (!container || !drag.placeholder) return;
+      const cards = [...container.querySelectorAll(`:scope > ${cardSelector}`)].filter(
+        (node) => node !== drag.card,
+      );
+      const next = cards.find((node) => {
+        const rect = node.getBoundingClientRect();
+        return clientY < rect.top + rect.height / 2;
+      }) || null;
+      if (drag.placeholder.nextElementSibling === next) return;
+      // FLIP: 让位卡片平滑滑动, 不是瞬间跳位
+      const tops = new Map(cards.map((n) => [n, n.getBoundingClientRect().top]));
+      container.insertBefore(drag.placeholder, next);
+      cards.forEach((n) => {
+        const dy = tops.get(n) - n.getBoundingClientRect().top;
+        if (!dy) return;
+        n.style.transition = "none";
+        n.style.transform = `translateY(${dy}px)`;
+        requestAnimationFrame(() => {
+          n.style.transition = `transform ${FLIP_MS}ms ease`;
+          n.style.transform = "";
+          setTimeout(() => { n.style.transition = ""; }, FLIP_MS + 20);
+        });
+      });
+    }
+
+    function activate(drag) {
+      drag.active = true;
+      const rect = drag.card.getBoundingClientRect();
+      drag.ghost = drag.card.cloneNode(true);
+      drag.ghost.classList.remove("is-card-armed", "is-card-dragging");
+      drag.ghost.classList.add("card-sort-ghost");
+      drag.ghost.setAttribute("aria-hidden", "true");
+      drag.ghost.style.width = `${rect.width}px`;
+      drag.ghost.style.height = `${rect.height}px`;
+      drag.ghost.style.left = `${rect.left}px`;
+      drag.ghost.style.top = `${rect.top}px`;
+      drag.placeholder = document.createElement("div");
+      drag.placeholder.className = "card-sort-placeholder";
+      drag.placeholder.style.height = `${rect.height}px`;
+      drag.card.after(drag.placeholder);
+      drag.card.classList.add("is-card-dragging-origin");
+      drag.card.closest(containerSelector)?.classList.add("is-sorting");
+      document.body.append(drag.ghost);
+    }
+
+    function update(drag, clientY) {
+      if (!drag.active && Math.abs(clientY - drag.startY) < MOVE_THRESHOLD_PX) return;
+      if (!drag.active) activate(drag);
+      drag.ghost.style.transform = `translateY(${clientY - drag.startY}px)`;
+      movePlaceholder(drag, clientY);
+    }
+
+    function cleanup(drag) {
+      clearTimeout(drag.timer);
+      drag.card.classList.remove("is-card-armed", "is-card-dragging-origin");
+      drag.card.closest(containerSelector)?.classList.remove("is-sorting");
+      drag.ghost?.remove();
+      drag.placeholder?.remove();
+    }
+
+    function finish(drag) {
+      if (!drag) return;
+      if (!drag.active) { cleanup(drag); return; }
+      const container = drag.card.closest(containerSelector);
+      const order = container
+        ? [...container.children]
+            .map((node) => {
+              if (node === drag.placeholder) return keyOf(drag.card);
+              if (node.matches(cardSelector) && node !== drag.card) return keyOf(node);
+              return null;
+            })
+            .filter(Boolean)
+        : null;
+      cleanup(drag);
+      suppressClickUntil = Date.now() + SUPPRESS_CLICK_MS;
+      if (order?.length) onOrder(order); // 立即写 localStorage 持久化
+      onFinish?.();
+    }
+
+    function cancelDrag(drag) {
+      if (!drag) return;
+      cleanup(drag);
+      if (drag.active) onFinish?.(); // 重渲染恢复原顺序
+    }
+
+    // 鼠标/笔: pointer 直接拖 (触屏走下面的长按逻辑)
+    workspace.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.pointerType === "touch") return;
+      const card = event.target.closest(cardSelector);
+      if (!card || !canStart(event.target, card)) return;
+      pointerDrag = { card, startY: event.clientY, active: false, ghost: null, placeholder: null };
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (!pointerDrag) return;
+      if (!pointerDrag.active && Math.abs(event.clientY - pointerDrag.startY) < MOVE_THRESHOLD_PX) return;
+      event.preventDefault();
+      update(pointerDrag, event.clientY);
+    }, { passive: false });
+    window.addEventListener("pointerup", () => {
+      if (!pointerDrag) return;
+      const drag = pointerDrag;
+      pointerDrag = null;
+      finish(drag);
+    });
+    window.addEventListener("pointercancel", () => {
+      if (!pointerDrag) return;
+      const drag = pointerDrag;
+      pointerDrag = null;
+      cancelDrag(drag);
+    });
+
+    // 触屏: 长按 2 秒武装, 武装前滑动 = 页面滚动
+    workspace.addEventListener("touchstart", (event) => {
+      if (event.touches.length !== 1) return;
+      const card = event.target.closest(cardSelector);
+      if (!card || !canStart(event.target, card)) return;
+      touchDrag = {
+        card,
+        startY: event.touches[0].clientY,
+        active: false,
+        armed: false,
+        ghost: null,
+        placeholder: null,
+      };
+      touchDrag.timer = setTimeout(() => {
+        if (touchDrag) {
+          touchDrag.armed = true;
+          card.classList.add("is-card-armed");
+        }
+      }, LONG_PRESS_MS);
+    }, { passive: true });
+    workspace.addEventListener("touchmove", (event) => {
+      if (!touchDrag || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      if (!touchDrag.armed) {
+        if (Math.abs(touch.clientY - touchDrag.startY) > MOVE_THRESHOLD_PX) {
+          clearTimeout(touchDrag.timer);
+          touchDrag = null;
+        }
+        return;
+      }
+      if (!touchDrag.active && Math.abs(touch.clientY - touchDrag.startY) < MOVE_THRESHOLD_PX) return;
+      event.preventDefault();
+      update(touchDrag, touch.clientY);
+    }, { passive: false });
+    const finishTouch = () => {
+      if (!touchDrag) return;
+      const drag = touchDrag;
+      touchDrag = null;
+      finish(drag);
+    };
+    workspace.addEventListener("touchend", finishTouch);
+    workspace.addEventListener("touchcancel", finishTouch);
+
+    // 拖动结束后的 click 不误触 (计划原有, 现两页一致)
+    workspace.addEventListener("click", (event) => {
+      if (Date.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+
+    return {
+      cancel() {
+        if (pointerDrag) { cancelDrag(pointerDrag); pointerDrag = null; }
+        if (touchDrag) { cancelDrag(touchDrag); touchDrag = null; }
+      },
+    };
+  }
+
+  window.CardSort = { attach };
+})();
+
+</script>
     <script>/* plan.js */
 (() => {
   "use strict";
@@ -8067,8 +8289,6 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   let dragState = null;
   let suppressClickUntil = 0;
   let pinchState = null;
-  let cardDragState = null;
-  let cardTouchDragState = null;
   let itemTouchDragState = null;
   let calendarHandwriting = null;
   let calendarAddDate = null;
@@ -8975,150 +9195,20 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     renderPlan();
   }
 
-  function canStartCardDrag(target) {
-    return !target.closest(
+  // v96 卡片调序与复盘共用 card-sort.js 共享模块 (长按2秒/7px阈值/
+  // FLIP让位/结束立即存 localStorage), 这里只传计划页的容器与热区配置:
+  // 条目/添加区/日历内不触发卡片拖拽 (条目有自己的调序)。
+  const planCardSort = window.CardSort.attach({
+    workspace: planWorkspace,
+    containerSelector: ".plan-cards",
+    cardSelector: ".plan-card",
+    keyOf: (card) => card.dataset.planCard,
+    canStart: (target) => !target.closest(
       "input, textarea, [contenteditable='true'], .plan-item, .plan-add-space, .calendar-view",
-    );
-  }
-
-  function movePlanCardPlaceholder(drag, clientY) {
-    const container = drag.card.closest(".plan-cards");
-    if (!container || !drag.placeholder) return;
-    const cards = [...container.querySelectorAll(":scope > .plan-card")].filter(
-      (node) => node !== drag.card,
-    );
-    const nextCard = cards.find((node) => {
-      const rect = node.getBoundingClientRect();
-      return clientY < rect.top + rect.height / 2;
-    }) || null;
-    if (drag.placeholder.nextElementSibling === nextCard) return;
-    // FLIP: 让位卡片平滑滑动, 不是瞬间跳位 (v95 丝滑调序)
-    const tops = new Map(cards.map((n) => [n, n.getBoundingClientRect().top]));
-    container.insertBefore(drag.placeholder, nextCard);
-    cards.forEach((n) => {
-      const dy = tops.get(n) - n.getBoundingClientRect().top;
-      if (!dy) return;
-      n.style.transition = "none";
-      n.style.transform = `translateY(${dy}px)`;
-      requestAnimationFrame(() => {
-        n.style.transition = "transform .18s ease";
-        n.style.transform = "";
-        setTimeout(() => { n.style.transition = ""; }, 200);
-      });
-    });
-  }
-
-  function persistPlanCardOrder(drag) {
-    const container = drag.card.closest(".plan-cards");
-    if (!container) return;
-    state.cardOrder = [...container.children]
-      .map((node) => {
-        if (node === drag.placeholder) return drag.card.dataset.planCard;
-        if (node.classList.contains("plan-card") && node !== drag.card) {
-          return node.dataset.planCard;
-        }
-        return null;
-      })
-      .filter(Boolean);
-    saveState();
-  }
-
-  function beginPlanCardDrag(event) {
-    const card = event.target.closest(".plan-card");
-    if (!card || !canStartCardDrag(event.target)) return null;
-    return {
-      card,
-      startY: event.clientY,
-      active: false,
-      ghost: null,
-      placeholder: null,
-    };
-  }
-
-  function updatePlanCardDrag(drag, clientY) {
-    if (!drag) return;
-    if (!drag.active && Math.abs(clientY - drag.startY) < 7) return;
-    if (!drag.active) {
-      drag.active = true;
-      const rect = drag.card.getBoundingClientRect();
-      drag.ghost = drag.card.cloneNode(true);
-      drag.ghost.classList.remove("is-card-dragging");
-      drag.ghost.classList.add("card-sort-ghost");
-      drag.ghost.style.width = `${rect.width}px`;
-      drag.ghost.style.height = `${rect.height}px`;
-      drag.ghost.style.left = `${rect.left}px`;
-      drag.ghost.style.top = `${rect.top}px`;
-      drag.placeholder = document.createElement("div");
-      drag.placeholder.className = "card-sort-placeholder";
-      drag.placeholder.style.height = `${rect.height}px`;
-      drag.card.after(drag.placeholder);
-      drag.card.classList.add("is-card-dragging-origin");
-      drag.card.closest(".plan-cards")?.classList.add("is-sorting");
-      document.body.append(drag.ghost);
-    }
-    drag.ghost.style.transform = `translateY(${clientY - drag.startY}px)`;
-    movePlanCardPlaceholder(drag, clientY);
-  }
-
-  function finishPlanCardDrag(drag) {
-    if (!drag?.active) return;
-    persistPlanCardOrder(drag);
-    drag.card.closest(".plan-cards")?.classList.remove("is-sorting");
-    drag.card.classList.remove("is-card-dragging-origin");
-    drag.ghost?.remove();
-    drag.placeholder?.remove();
-    suppressClickUntil = Date.now() + 320;
-    renderPlan();
-  }
-
-  planWorkspace.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.pointerType === "touch") return;
-    cardDragState = beginPlanCardDrag(event);
+    ),
+    onOrder: (order) => { state.cardOrder = order; saveState(); },
+    onFinish: () => renderPlan(),
   });
-  window.addEventListener("pointermove", (event) => {
-    if (!cardDragState) return;
-    event.preventDefault();
-    updatePlanCardDrag(cardDragState, event.clientY);
-  }, { passive: false });
-  window.addEventListener("pointerup", () => {
-    if (!cardDragState) return;
-    const drag = cardDragState;
-    cardDragState = null;
-    finishPlanCardDrag(drag);
-  });
-
-  planWorkspace.addEventListener("touchstart", (event) => {
-    if (event.touches.length !== 1) return;
-    const touch = event.touches[0];
-    const card = event.target.closest(".plan-card");
-    if (!card || !canStartCardDrag(event.target)) return;
-    cardTouchDragState = { card, startY: touch.clientY, active: false, armed: false };
-    cardTouchDragState.timer = setTimeout(() => {
-      if (cardTouchDragState) { cardTouchDragState.armed = true; card.classList.add("is-card-armed"); }
-    }, 2000);
-  }, { passive: true });
-  planWorkspace.addEventListener("touchmove", (event) => {
-    if (!cardTouchDragState || event.touches.length !== 1) return;
-    const touch = event.touches[0];
-    if (!cardTouchDragState.armed) {
-      if (Math.abs(touch.clientY - cardTouchDragState.startY) > 7) {
-        clearTimeout(cardTouchDragState.timer); cardTouchDragState = null;
-      }
-      return;
-    }
-    if (!cardTouchDragState.active && Math.abs(touch.clientY - cardTouchDragState.startY) < 7) return;
-    event.preventDefault();
-    updatePlanCardDrag(cardTouchDragState, touch.clientY);
-  }, { passive: false });
-  const finishCardTouch = () => {
-    if (!cardTouchDragState) return;
-    const drag = cardTouchDragState;
-    clearTimeout(drag.timer); drag.card.classList.remove("is-card-armed");
-    cardTouchDragState = null;
-    finishPlanCardDrag(drag);
-  };
-  planWorkspace.addEventListener("touchend", finishCardTouch);
-  planWorkspace.addEventListener("touchcancel", finishCardTouch);
 
   planWorkspace.addEventListener("click", (event) => {
     if (Date.now() < suppressClickUntil) {
@@ -9470,8 +9560,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   homeNav.addEventListener("click", () => {
     if (addTarget) commitAdd();
     if (editingId) commitEdit();
-    cardDragState = null;
-    cardTouchDragState = null;
+    planCardSort.cancel();
     setView("home");
   });
   planNav.addEventListener("click", () => setView("plan"));
@@ -10716,8 +10805,6 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   let selectedDateKey = getLocalDateKey(new Date());
   let state = loadState();
   let saveTimer = 0;
-  let cardDragState = null;
-  let cardTouchDragState = null;
 
   function pad(value) {
     return String(value).padStart(2, "0");
@@ -10960,170 +11047,20 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     window.scrollTo(0, 0);
   }
 
-  function canStartCardDrag(target) {
-    // 编辑中（textarea 非 readonly）不拖；只读时整卡可长按拖排序（bu 2026-12-26）
-    const ta = target.closest("textarea");
-    return !(ta && !ta.readOnly) && !target.closest("input, [contenteditable='true']");
-  }
-
-  function moveReviewCardPlaceholder(drag, clientY) {
-    const container = drag.card.closest(".review-cards");
-    if (!container || !drag.placeholder) return;
-    const cards = [...container.querySelectorAll(":scope > .review-card")].filter(
-      (node) => node !== drag.card,
-    );
-    const next = cards.find((node) => {
-      const rect = node.getBoundingClientRect();
-      return clientY < rect.top + rect.height / 2;
-    }) || null;
-    if (drag.placeholder.nextElementSibling === next) return;
-    // FLIP: 让位卡片平滑滑动, 不是瞬间跳位 (v95 丝滑调序)
-    const tops = new Map(cards.map((n) => [n, n.getBoundingClientRect().top]));
-    container.insertBefore(drag.placeholder, next);
-    cards.forEach((n) => {
-      const dy = tops.get(n) - n.getBoundingClientRect().top;
-      if (!dy) return;
-      n.style.transition = "none";
-      n.style.transform = `translateY(${dy}px)`;
-      requestAnimationFrame(() => {
-        n.style.transition = "transform .18s ease";
-        n.style.transform = "";
-        setTimeout(() => { n.style.transition = ""; }, 200);
-      });
-    });
-  }
-
-  function finishReviewCardDrag(drag) {
-    if (!drag?.active) return;
-    const container = drag.card.closest(".review-cards");
-    if (container) {
-      state.cardOrder = [...container.children]
-        .map((node) => {
-          if (node === drag.placeholder) return drag.card.dataset.reviewCard;
-          if (node.classList.contains("review-card") && node !== drag.card) {
-            return node.dataset.reviewCard;
-          }
-          return null;
-        })
-        .filter(Boolean);
-    }
-    drag.card.closest(".review-cards")?.classList.remove("is-sorting");
-    drag.card.classList.remove("is-card-dragging-origin");
-    drag.ghost?.remove();
-    drag.placeholder?.remove();
-    saveState();
-    render();
-  }
-
-  reviewWorkspace.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || event.pointerType === "touch") return;
-    const card = event.target.closest(".review-card");
-    if (!card || !canStartCardDrag(event.target)) return;
-    cardDragState = {
-      card,
-      startY: event.clientY,
-      active: false,
-      ghost: null,
-      placeholder: null,
-    };
-  });
-  window.addEventListener("pointermove", (event) => {
-    if (!cardDragState) return;
-    if (!cardDragState.active && Math.abs(event.clientY - cardDragState.startY) < 7) {
-      return;
-    }
-    event.preventDefault();
-    if (!cardDragState.active) {
-      cardDragState.active = true;
-      const rect = cardDragState.card.getBoundingClientRect();
-      cardDragState.ghost = cardDragState.card.cloneNode(true);
-      cardDragState.ghost.classList.add("card-sort-ghost");
-      cardDragState.ghost.style.width = `${rect.width}px`;
-      cardDragState.ghost.style.height = `${rect.height}px`;
-      cardDragState.ghost.style.left = `${rect.left}px`;
-      cardDragState.ghost.style.top = `${rect.top}px`;
-      cardDragState.placeholder = document.createElement("div");
-      cardDragState.placeholder.className = "card-sort-placeholder";
-      cardDragState.placeholder.style.height = `${rect.height}px`;
-      cardDragState.card.after(cardDragState.placeholder);
-      cardDragState.card.classList.add("is-card-dragging-origin");
-      cardDragState.card.closest(".review-cards")?.classList.add("is-sorting");
-      document.body.append(cardDragState.ghost);
-    }
-    cardDragState.ghost.style.transform = `translateY(${event.clientY - cardDragState.startY}px)`;
-    moveReviewCardPlaceholder(cardDragState, event.clientY);
-  }, { passive: false });
-  window.addEventListener("pointerup", () => {
-    if (!cardDragState) return;
-    const drag = cardDragState;
-    cardDragState = null;
-    finishReviewCardDrag(drag);
-  });
-
-  reviewWorkspace.addEventListener("touchstart", (event) => {
-    if (event.touches.length !== 1) return;
-    const card = event.target.closest(".review-card");
-    if (!card || !canStartCardDrag(event.target)) return;
-    cardTouchDragState = {
-      card,
-      startY: event.touches[0].clientY,
-      active: false,
-      armed: false,
-      ghost: null,
-      placeholder: null,
-    };
-    cardTouchDragState.timer = setTimeout(() => {
-      if (cardTouchDragState) {
-        cardTouchDragState.armed = true;
-        card.classList.add("is-card-armed");
-      }
-    }, 2000);
-  }, { passive: true });
-  reviewWorkspace.addEventListener("touchmove", (event) => {
-    if (!cardTouchDragState || event.touches.length !== 1) return;
-    const touch = event.touches[0];
-    if (!cardTouchDragState.armed) {
-      // 长按前滑动 = 页面滚动，取消排序
-      if (Math.abs(touch.clientY - cardTouchDragState.startY) > 7) {
-        clearTimeout(cardTouchDragState.timer);
-        cardTouchDragState = null;
-      }
-      return;
-    }
-    if (
-      !cardTouchDragState.active &&
-      Math.abs(touch.clientY - cardTouchDragState.startY) < 7
-    ) {
-      return;
-    }
-    event.preventDefault();
-    if (!cardTouchDragState.active) {
-      cardTouchDragState.active = true;
-      const rect = cardTouchDragState.card.getBoundingClientRect();
-      cardTouchDragState.ghost = cardTouchDragState.card.cloneNode(true);
-      cardTouchDragState.ghost.classList.add("card-sort-ghost");
-      cardTouchDragState.ghost.style.width = `${rect.width}px`;
-      cardTouchDragState.ghost.style.height = `${rect.height}px`;
-      cardTouchDragState.ghost.style.left = `${rect.left}px`;
-      cardTouchDragState.ghost.style.top = `${rect.top}px`;
-      cardTouchDragState.placeholder = document.createElement("div");
-      cardTouchDragState.placeholder.className = "card-sort-placeholder";
-      cardTouchDragState.placeholder.style.height = `${rect.height}px`;
-      cardTouchDragState.card.after(cardTouchDragState.placeholder);
-      cardTouchDragState.card.classList.add("is-card-dragging-origin");
-      cardTouchDragState.card.closest(".review-cards")?.classList.add("is-sorting");
-      document.body.append(cardTouchDragState.ghost);
-    }
-    cardTouchDragState.ghost.style.transform = `translateY(${touch.clientY - cardTouchDragState.startY}px)`;
-    moveReviewCardPlaceholder(cardTouchDragState, touch.clientY);
-  }, { passive: false });
-  reviewWorkspace.addEventListener("touchend", () => {
-    if (!cardTouchDragState) return;
-    const drag = cardTouchDragState;
-    clearTimeout(drag.timer);
-    drag.card.classList.remove("is-card-armed");
-    cardTouchDragState = null;
-    finishReviewCardDrag(drag);
+  // v96 卡片调序与计划共用 card-sort.js 共享模块 (以本页原实现为基准:
+  // 长按2秒/7px阈值/FLIP让位/结束立即存 localStorage),
+  // 这里只传复盘页的容器与热区配置: 编辑中 (textarea 非 readonly) 不拖。
+  const reviewCardSort = window.CardSort.attach({
+    workspace: reviewWorkspace,
+    containerSelector: ".review-cards",
+    cardSelector: ".review-card",
+    keyOf: (card) => card.dataset.reviewCard,
+    canStart: (target) => {
+      const ta = target.closest("textarea");
+      return !(ta && !ta.readOnly) && !target.closest("input, [contenteditable='true']");
+    },
+    onOrder: (order) => { state.cardOrder = order; saveState(); },
+    onFinish: () => render(),
   });
 
   reviewWorkspace.addEventListener("input", (event) => {
@@ -11153,8 +11090,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     button.addEventListener("click", () => {
       if (button.dataset.navPage === "review") showReview();
       else {
-        cardDragState = null;
-        cardTouchDragState = null;
+        reviewCardSort.cancel();
         reviewWorkspace.hidden = true;
       }
     });
