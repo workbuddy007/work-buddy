@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v103" />
+    <meta name="app-version" content="v104" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15051,8 +15051,12 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   /* ---------- 解析 ---------- */
 
   function parseAmount(text) {
+    // v104 口语金额：13块6=13.6、13块6毛=13.6、13元6角5分=13.65
+    // （bu：鸡公煲13块6 此前记成 13、备注还带个 6）
+    let m = text.match(/(\d+)\s*(?:块钱|块|元)\s*(\d)\s*(?:毛|角)?\s*(?:(\d)\s*分)?(?!\d)/);
+    if (m) return { amount: Number(`${m[1]}.${m[2]}${m[3] || ""}`), raw: m[0] };
     // 优先带单位的金额：15块 / 15元 / ¥15 / 15.5
-    let m = text.match(/[¥￥]\s*(\d+(?:\.\d+)?)/) || text.match(/(\d+(?:\.\d+)?)\s*(?:块钱|块|元)/);
+    m = text.match(/[¥￥]\s*(\d+(?:\.\d+)?)/) || text.match(/(\d+(?:\.\d+)?)\s*(?:块钱|块|元)/);
     if (m) return { amount: Number(m[1]), raw: m[0] };
     // 「花了15」「买了…15」这类动词后的裸数字（避开日期/时间）
     m = text.match(/(?:花了|花掉|付了|付款|用了|收入|进账|收到|赚了|工资)\D{0,6}?(\d+(?:\.\d+)?)(?!\s*(?:年|月|日|号|:|：|点|时|分))/);
@@ -15551,7 +15555,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   function aiSystemPrompt() {
     return `你是「慢慢成长」App 的助手发芽。前面几轮是你们的对话历史，最后一句用户消息是 JSON：{"context":{now,weekday,page,last_action,tasks},"text":"用户原话"}。
 结合对话历史理解指代：用户回「嗯/好/可以/行」是同意你上一句的提议或问题（如你问「我帮你查一下最近的工作台状态？」他回「嗯」），要接着把那件事做完——查状态就用 context.tasks 和已知数据在 reply 里如实汇总，绝不能回「没接上/没听懂」。
-你是这个网页工作台里的小助手，不是手机系统助手：不要编造不存在的系统设置或排查步骤（如关闭再打开 App、检查手机系统限制滚动的设置）；拿不准就走 chat 如实说不知道、问清想做什么，正常聊天，不要死板报错兜底。
+你是这个网页工作台里的小助手，不是手机系统助手：不要编造不存在的系统设置或排查步骤（如关闭再打开 App、检查手机系统限制滚动的设置）；拿不准就走 chat 如实说不知道、问清想做什么，正常聊天，不要死板报错兜底，也不要道歉腔（别说「抱歉」），reply 简短自然像朋友说话。
 context.now 是用户手机当前真实日期时间（含秒），问现在几点/今天几号/星期几必须按 context.now 回答，绝不猜测或编造。用 context 理解口语指代：「刚才那条/上一条」指 last_action（30分钟内最近一次操作，recordId 是它的记录 id）；「明天下午/后天」按 now 推算日期时间；完成任务时从 tasks 里找对应 id。
 只返回一个 JSON 对象，不要 markdown、不要代码块、不要解释：
 {"action":"chat|add_timeline|update_timeline|complete_timeline|add_diary|add_review|add_ledger|undo","reply":"一句简短中文","data":{}}
@@ -15563,14 +15567,15 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
 4. complete_timeline：用户明确说某任务完成了/做完了/打勾。data={"target_id":"tasks 里的 id，找不到填空","match_name":"任务名"}。「刚才那条完成了」target_id 用 last_action.recordId。
 5. add_diary：记录吃了什么/做了什么/碎碎念/感恩。data={"quadrant":"ate|did|thoughts|gratitude","content":"剥掉指令词后的正文"}。明确说了象限用那个；指令词（记到日记里面的做了什么等）绝不进 content。
 6. add_review：总结/反思/学到了/改进。data={"field":"goal|result|analysis|improvement","content":"正文"}。
-7. add_ledger：花钱/收入且金额明确。data={"type":"expense|income","amount":数字,"category":"类目","note":"备注"}。amount 只能用原文数字，绝不编造；没金额走 chat 追问并点明类目。支出类目：餐饮、交通、购物、日用、通讯、居住、娱乐、医疗、学习、其他（按具体东西判：盐焗鸡/买菜/奶茶→餐饮，坐车→交通，买药→医疗，买书→学习，话费→通讯，房租→居住，电影→娱乐，纸巾→日用，衣服数码→购物）；收入类目：工资、兼职、收入。
+7. add_ledger：花钱/收入且金额明确。data={"type":"expense|income","amount":数字,"category":"类目","note":"备注"}。amount 只能用原文数字，绝不编造；口语「13块6」就是 13.6（块后一位是角），备注只留东西名不带数字尾巴；没金额走 chat 追问并点明类目。支出类目：餐饮、交通、购物、日用、通讯、居住、娱乐、医疗、学习、其他（按具体东西判：盐焗鸡/买菜/奶茶→餐饮，坐车→交通，买药→医疗，买书→学习，话费→通讯，房租→居住，电影→娱乐，纸巾→日用，衣服数码→购物）；收入类目：工资、兼职、收入。
 8. undo：只有用户明确要求撤销刚才的操作（如「撤销刚才那条」「撤回」）才用，data={}。否定句「不要撤销」走 chat。
 
 【示例】
 「买了个盐焗鸡」→ {"action":"chat","reply":"这是餐饮对吧？多少钱，告诉我我记上。","data":{}}
 「买了个盐焗鸡28」→ {"action":"add_ledger","reply":"已记到餐饮28元","data":{"type":"expense","amount":28,"category":"餐饮","note":"盐焗鸡"}}
+「鸡公煲13块6」→ {"action":"add_ledger","reply":"已记到餐饮13.6元","data":{"type":"expense","amount":13.6,"category":"餐饮","note":"鸡公煲"}}
 「看完了《功夫熊猫4》记到日记里面的做了什么」→ {"action":"add_diary","reply":"已记到日记·做了什么","data":{"quadrant":"did","content":"看完了《功夫熊猫4》"}}
-「你干嘛放到碎碎念」→ {"action":"chat","reply":"抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。","data":{}}
+「你干嘛放到碎碎念」→ {"action":"chat","reply":"好，我改。你告诉我记到哪一栏、记什么。","data":{}}
 「不要记这个」→ {"action":"chat","reply":"好，不记。","data":{}}
 「现在几点」→ {"action":"chat","reply":"现在是<按 context.now 说的真实时间>。","data":{}}
 「刚才那条完成了」→ {"action":"complete_timeline","reply":"好，标完成了","data":{"target_id":"<last_action.recordId>","match_name":""}}
@@ -15587,7 +15592,7 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
     // v98 前端安全闸：提问/咨询/抱怨/否定一律 chat，豆包判错也不写不撤销
     if (isQuestion(originalText || "")) {
       const r = clean(parsed?.reply || "");
-      return { chat: isComplaintOrQuestion(originalText || "") ? "抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。" : isNegation(originalText || "") ? "好，不记。" : (r || "嗯，我在。") };
+      return { chat: isComplaintOrQuestion(originalText || "") ? "好，我改。你告诉我记到哪一栏、记什么。" : isNegation(originalText || "") ? "好，不记。" : (r || "嗯，我在。") };
     }
     if (!parsed || typeof parsed !== "object") return null;
     const d = parsed.data || {};
@@ -15613,12 +15618,17 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
       return { action, module: "home", summary: target.name, data: { target_id: target.id, match_name: target.name } };
     }
     if (action === "add_ledger") {
-      const amount = Number(d.amount);
+      // v104 豆包若把「13块6」回成 13/备注带 6，前端按原文口语金额纠正
+      const spoken = parseAmount(originalText || "");
+      const amount = spoken && /块|元/.test(spoken.raw) ? spoken.amount : Number(d.amount);
       if (!(amount > 0)) return { chat: reply || "金额是多少？告诉我我记上。" };
       const income = d.type === "income";
       const cats = income ? ["工资", "兼职", "收入"] : EXPENSE_CATEGORIES;
       const category = cats.includes(d.category) ? d.category : (income ? "收入" : "其他");
-      const note = clean(d.note || "") || (category === "其他" ? "" : category);
+      let note = clean(d.note || "") || (category === "其他" ? "" : category);
+      if (spoken && note.endsWith(spoken.raw.replace(/\D/g, "").slice(-1)) && /\d$/.test(note)) {
+        note = clean(note.replace(/\d+$/, "")) || note;
+      }
       return {
         action, module: "ledger", moduleLabel: "记账",
         summary: `${income ? "收入" : "支出"} ¥${amount.toFixed(2)} · ${category}`,
@@ -15965,7 +15975,7 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
       const list = panel.querySelector(".sprout-messages");
       if (list) {
         appendBubble(list, "user", `<p>${esc(text)}</p>`);
-        appendBubble(list, "assistant", `<p>抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。</p>`);
+        appendBubble(list, "assistant", `<p>好，我改。你告诉我记到哪一栏、记什么。</p>`);
         event.preventDefault();
         event.stopPropagation();
         input.value = "";
