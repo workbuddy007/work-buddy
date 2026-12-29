@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v99" />
+    <meta name="app-version" content="v100" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6206,6 +6206,27 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 .sprout-messages{padding-bottom:20px;scroll-padding-bottom:20px}
 .sprout-message{flex:none}
 
+/* v100 bu 2026-12-29: 所有卡片+任务条浅绿统一
+   全部复用 --card-bg(#e7f4d6)/--card-border，不再各写一色:
+   任务条原 #eaf2df、完成态 #f6faf0、hover #e3eed6、记账汇总 #b7e39a
+   与计划/复盘卡不一致，现统一。完成态变淡靠任务名+方框，不靠卡面变色。
+   日记四象限不铺底色、月视图马卡龙色是 bu 旧定规矩，不动。 */
+.task-row::before,.task-row:hover::before,.task-row.is-dragging::before,
+.task-row.is-stretching::before,.task-row.is-draft::before,
+.task-row.is-editing::before,.task-row.is-completed::before,
+.task-row.is-completed:hover::before,.inline-add-row::before{
+  background:var(--card-bg);background-image:none;
+  border:1px solid var(--card-border)}
+.timeline-period:nth-child(n) .task-row::before{border-left:1px solid var(--card-border)}
+.plan-cards .plan-card,.review-cards .review-card,
+.total-savings-card,.savings-goals-card,.entry-card,.records-card,
+.ledger-summary.shark-head,.sprout-panel,.sprout-message{
+  background:var(--card-bg);background-image:none;border-color:var(--card-border)}
+.plan-item:hover{background:var(--card-bg)}
+.card-sort-ghost{background:var(--card-bg)}
+.card-sort-placeholder{background:var(--card-bg)!important;border:2px dashed var(--card-border)!important}
+.task-drag-ghost::before{background:var(--card-bg);border:1px solid var(--card-border)}
+
 </style>
   </head>
   <body>
@@ -7405,6 +7426,8 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     touchDragState.row.classList.add("is-drag-origin");
     touchDragState.ghost = createDragGhost(touchDragState.row).ghost;
     touchDragState.ghost.style.transform = `translateY(${touchDragState.lastY - touchDragState.startY}px)`;
+    // 编辑完直接滑动：收起键盘/结束文字编辑（focusout 保存），不挡调序
+    if (document.activeElement?.closest?.(".task-row")) document.activeElement.blur();
     if (navigator.vibrate) navigator.vibrate(8);
   }
 
@@ -7498,6 +7521,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     if (
       !row ||
       !elements.timeline.contains(row) ||
+      row.classList.contains("is-editing") ||
       event.target.closest(".task-checkbox")
     ) {
       return;
@@ -7575,8 +7599,23 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       }
       if (event.touches.length !== 1) return;
       const touch = event.touches[0];
+      if (event.target.closest(".task-checkbox")) return;
+      // v100 任务条滑动调序（bu：编辑完滑动调序修好）：此前 beginTouchDrag
+      // 从未被调用，手机上滑任务条只会拉伸/滚动、调不了序。任务条本体
+      // （非左侧轴列、非编辑行、非拉伸把手）触摸即备拖，滑过阈值激活；
+      // 左侧轴列仍是拉伸整个时间轴，两者不冲突。
+      const row = event.target.closest(".task-row");
       if (
-        event.target.closest(".task-checkbox") ||
+        row &&
+        elements.timeline.contains(row) &&
+        !row.classList.contains("is-editing") &&
+        !event.target.closest(".task-stretch-handle") &&
+        !isAxisSwipeStart(touch.clientX, event.target)
+      ) {
+        beginTouchDrag(row, touch);
+        return;
+      }
+      if (
         isTimelineEditingTarget(event.target) ||
         !isAxisSwipeStart(touch.clientX, event.target)
       ) {
