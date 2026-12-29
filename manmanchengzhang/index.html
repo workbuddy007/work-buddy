@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v94" />
+    <meta name="app-version" content="v95" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -1181,7 +1181,7 @@ input:focus-visible {
   padding: 14px 16px 12px;
   border: 0;
   border-radius: 16px;
-  background: #f1f6eb;
+  background: var(--card-bg, #e7f4d6);
   box-shadow: 0 5px 16px rgba(71, 124, 91, 0.035);
   overflow: visible;
 }
@@ -2333,7 +2333,7 @@ input:focus-visible {
   flex-direction: column;
   padding: 9px 14px 8px;
   border-radius: 16px;
-  background: #f1f6eb;
+  background: var(--card-bg, #e7f4d6);
 }
 
 .review-card.is-card-dragging {
@@ -6176,6 +6176,24 @@ input[inputmode="decimal"],input[inputmode="numeric"]{scroll-margin-bottom:0}
 html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 .sheet-keypad button,.sheet-cat{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 
+/* v95 bu 2026-12-29: 计划/复盘卡片背景统一复用工作台浅绿变量
+   工作台四卡卡面此前写死 #e7f4d6、无 --surface/--card-bg 变量;
+   计划/复盘底稿 plan.css/review.css 写死 #f1f6eb 靠主题段覆盖。
+   现定义 --surface/--card-bg 为工作台浅绿, 计划/复盘卡(含 nth-child
+   旧阶梯色规则)统一 var(--card-bg), 不写死白色、不被全局样式覆盖。 */
+:root{--surface:#e7f4d6;--card-bg:var(--surface);--card-border:#c2e2a6}
+.plan-cards .plan-card,.review-cards .review-card,
+.plan-cards .plan-card:nth-child(n),.review-cards .review-card:nth-child(n){
+  background:var(--card-bg);background-image:none;border:2px solid var(--card-border)}
+/* v95 丝滑调序: 长按武装/拖动中 touch-action none 锁滚动(平时 pan-y 可滑页),
+   ghost 合成层跟手, 占位与卡面同浅绿变量 */
+.plan-card,.review-card{touch-action:pan-y}
+.plan-cards.is-sorting .plan-card,.review-cards.is-sorting .review-card,
+.plan-card.is-card-armed,.review-card.is-card-armed{touch-action:none}
+.card-sort-ghost{will-change:transform;background:var(--card-bg)}
+.card-sort-placeholder{background:var(--card-bg);border:2px dashed var(--card-border);border-radius:20px;box-sizing:border-box}
+@media (prefers-reduced-motion:reduce){.plan-card,.review-card{transition:none!important}}
+
 </style>
   </head>
   <body>
@@ -8972,8 +8990,22 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     const nextCard = cards.find((node) => {
       const rect = node.getBoundingClientRect();
       return clientY < rect.top + rect.height / 2;
+    }) || null;
+    if (drag.placeholder.nextElementSibling === nextCard) return;
+    // FLIP: 让位卡片平滑滑动, 不是瞬间跳位 (v95 丝滑调序)
+    const tops = new Map(cards.map((n) => [n, n.getBoundingClientRect().top]));
+    container.insertBefore(drag.placeholder, nextCard);
+    cards.forEach((n) => {
+      const dy = tops.get(n) - n.getBoundingClientRect().top;
+      if (!dy) return;
+      n.style.transition = "none";
+      n.style.transform = `translateY(${dy}px)`;
+      requestAnimationFrame(() => {
+        n.style.transition = "transform .18s ease";
+        n.style.transform = "";
+        setTimeout(() => { n.style.transition = ""; }, 200);
+      });
     });
-    container.insertBefore(drag.placeholder, nextCard || null);
   }
 
   function persistPlanCardOrder(drag) {
@@ -9021,6 +9053,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       drag.placeholder.style.height = `${rect.height}px`;
       drag.card.after(drag.placeholder);
       drag.card.classList.add("is-card-dragging-origin");
+      drag.card.closest(".plan-cards")?.classList.add("is-sorting");
       document.body.append(drag.ghost);
     }
     drag.ghost.style.transform = `translateY(${clientY - drag.startY}px)`;
@@ -9030,6 +9063,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   function finishPlanCardDrag(drag) {
     if (!drag?.active) return;
     persistPlanCardOrder(drag);
+    drag.card.closest(".plan-cards")?.classList.remove("is-sorting");
     drag.card.classList.remove("is-card-dragging-origin");
     drag.ghost?.remove();
     drag.placeholder?.remove();
@@ -10941,8 +10975,22 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     const next = cards.find((node) => {
       const rect = node.getBoundingClientRect();
       return clientY < rect.top + rect.height / 2;
+    }) || null;
+    if (drag.placeholder.nextElementSibling === next) return;
+    // FLIP: 让位卡片平滑滑动, 不是瞬间跳位 (v95 丝滑调序)
+    const tops = new Map(cards.map((n) => [n, n.getBoundingClientRect().top]));
+    container.insertBefore(drag.placeholder, next);
+    cards.forEach((n) => {
+      const dy = tops.get(n) - n.getBoundingClientRect().top;
+      if (!dy) return;
+      n.style.transition = "none";
+      n.style.transform = `translateY(${dy}px)`;
+      requestAnimationFrame(() => {
+        n.style.transition = "transform .18s ease";
+        n.style.transform = "";
+        setTimeout(() => { n.style.transition = ""; }, 200);
+      });
     });
-    container.insertBefore(drag.placeholder, next || null);
   }
 
   function finishReviewCardDrag(drag) {
@@ -10959,6 +11007,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         })
         .filter(Boolean);
     }
+    drag.card.closest(".review-cards")?.classList.remove("is-sorting");
     drag.card.classList.remove("is-card-dragging-origin");
     drag.ghost?.remove();
     drag.placeholder?.remove();
@@ -10998,6 +11047,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       cardDragState.placeholder.style.height = `${rect.height}px`;
       cardDragState.card.after(cardDragState.placeholder);
       cardDragState.card.classList.add("is-card-dragging-origin");
+      cardDragState.card.closest(".review-cards")?.classList.add("is-sorting");
       document.body.append(cardDragState.ghost);
     }
     cardDragState.ghost.style.transform = `translateY(${event.clientY - cardDragState.startY}px)`;
@@ -11061,6 +11111,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       cardTouchDragState.placeholder.style.height = `${rect.height}px`;
       cardTouchDragState.card.after(cardTouchDragState.placeholder);
       cardTouchDragState.card.classList.add("is-card-dragging-origin");
+      cardTouchDragState.card.closest(".review-cards")?.classList.add("is-sorting");
       document.body.append(cardTouchDragState.ghost);
     }
     cardTouchDragState.ghost.style.transform = `translateY(${touch.clientY - cardTouchDragState.startY}px)`;
