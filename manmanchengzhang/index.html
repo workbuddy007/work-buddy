@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v100" />
+    <meta name="app-version" content="v101" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6226,6 +6226,58 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 .card-sort-ghost{background:var(--card-bg)}
 .card-sort-placeholder{background:var(--card-bg)!important;border:2px dashed var(--card-border)!important}
 .task-drag-ghost::before{background:var(--card-bg);border:1px solid var(--card-border)}
+
+/* v101 bu 2026-12-29: 手机暖黄/轴线不明显/任务调序透明
+   暖黄根源: 卡片已是浅绿 #e7f4d6, 但页面底仍是米黄 #fffaf0 格纹
+   (body 实测 rgb(255,250,240)), 手机上整页被暖底衬黄; 月视图框、
+   弹窗/表单等也残留米黄/纯白。现页面底改浅绿格纹, 所有卡面/弹窗
+   统一 var(--card-bg), 不再有暖黄底。月视图事项马卡龙色是 bu 旧定
+   规矩保留, 只把框改浅绿。 */
+:root{
+  --cream:#eef6e4;
+  --caigou-grid:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Crect width='44' height='44' fill='%23eef6e4'/%3E%3Crect width='22' height='44' fill='%23b9dc9c' fill-opacity='.28'/%3E%3Crect width='44' height='22' fill='%23b9dc9c' fill-opacity='.28'/%3E%3C/svg%3E");
+}
+html,body{background-color:#eef6e4;background-image:var(--caigou-grid);background-size:44px 44px}
+.calendar-view,.review-calendar-view,.calendar-arrow,.calendar-zoom{
+  background:var(--card-bg);border-color:var(--card-border)}
+.calendar-weekdays{border-top-color:var(--card-border);border-bottom-color:var(--card-border)}
+.calendar-grid{border-right-color:var(--card-border)}
+.calendar-day{border-bottom-color:var(--card-border);border-left-color:var(--card-border)}
+.calendar-day.is-selected{background:#dff0c8;box-shadow:inset 0 0 0 1.5px #a8dc8a}
+.ledger-edit-sheet,.calendar-modal,.app-dialog,.category-dialog,.sprout-form{
+  background:var(--card-bg)}
+.ai-settings input,.ai-settings-row .ai-clear,.ai-settings-row .ai-test{background:#f4f9ee}
+.task-checkbox{background:#f4f9ee;border-color:var(--card-border)}
+.task-checkbox.is-checked{background:#c2dfb4;border-color:#c2dfb4}
+
+/* 时间轴轴线明显: 原 #cdeabd 3px 在绿格纹上几乎看不见,
+   改 4px 清新绿实线 + 刻度字加深; 圆点边框去纯白改浅绿 */
+.timeline::before{width:4px;background:#6fbf73;box-shadow:0 0 0 1px rgba(79,174,95,.35)}
+.timeline-hour-tick{color:#4da35e;font-weight:700}
+.period-dot{border-color:#eef6e4}
+.task-dot{width:11px;height:11px;background:var(--card-bg);border:2.5px solid #4da35e}
+
+/* 任务卡调序不透明, 与计划/复盘一致明显:
+   原位不再 visibility:hidden 变透明空槽, 改实心浅绿虚线占位
+   (同 card-sort-placeholder); ghost 整卡实心浅绿不透明+绿边+投影
+   (原 ghost 底透明, 只有 ::before 一层浅绿, 拖起来发虚) */
+.task-row.is-drag-origin{visibility:visible}
+.task-row.is-drag-origin::before{
+  background:var(--card-bg);border:2px dashed #86d18a;box-shadow:none}
+.task-row.is-drag-origin>*{opacity:0}
+.task-drag-ghost{
+  opacity:1;background:var(--card-bg);border:2px solid #86d18a;
+  border-radius:14px;box-shadow:0 18px 38px rgba(57,124,97,.28)}
+.task-drag-ghost::before{background:transparent;border-color:transparent}
+.card-sort-ghost{opacity:1}
+/* v101 续: ghost 真凶是 theme.css 的 .task-row{position:relative}
+   后加载覆盖了 styles.css 里 .task-drag-ghost{position:fixed},
+   ghost 变成相对定位飞到页面底部, 手指下只剩透明空槽。
+   计划/复盘 ghost 同理。用双类提高优先级钉回 fixed。 */
+.task-row.task-drag-ghost{position:fixed;z-index:2000;margin:0;pointer-events:none}
+.plan-card.card-sort-ghost,.review-card.card-sort-ghost{position:fixed;z-index:2000;margin:0;pointer-events:none}
+.diary-board{background:var(--card-bg)}
+.diary-sticker-add{background:var(--card-bg);border-color:var(--card-border)}
 
 </style>
   </head>
