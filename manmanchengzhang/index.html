@@ -6278,6 +6278,13 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 .plan-card.card-sort-ghost,.review-card.card-sort-ghost{position:fixed;z-index:2000;margin:0;pointer-events:none}
 .diary-board{background:var(--card-bg)}
 .diary-sticker-add{background:var(--card-bg);border-color:var(--card-border)}
+/* v101 续: 长按武装必须看得见 (v83 把 armed 描边关了, 长按 2 秒
+   毫无反馈 = 手机上感觉没反应); 复盘只读 textarea 长按不选字/不弹菜单 */
+.plan-card.is-card-armed,.review-card.is-card-armed,.plan-item.is-card-armed{
+  outline:3px solid #86d18a!important;outline-offset:2px;
+  box-shadow:0 10px 28px rgba(57,124,97,.25)!important}
+.plan-card,.review-card,.plan-item{-webkit-touch-callout:none}
+.review-card textarea[readonly]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 
 </style>
   </head>
@@ -8142,6 +8149,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 
   const LONG_PRESS_MS = 2000;
   const MOVE_THRESHOLD_PX = 7;
+  // v101 手机长按没反应: 武装前手指自然漂移很容易超过 7px 被静默取消,
+  // 放宽到 16px (真滑动滚页位移远大于此); 武装瞬间震动+描边给反馈,
+  // 并以武装时手指位置为拖拽起点。
   const FLIP_MS = 180;
   const SUPPRESS_CLICK_MS = 320;
   const boundWorkspaces = new WeakSet();
@@ -8286,6 +8296,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       touchDrag = {
         card,
         startY: event.touches[0].clientY,
+        lastY: event.touches[0].clientY,
         active: false,
         armed: false,
         ghost: null,
@@ -8294,15 +8305,18 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       touchDrag.timer = setTimeout(() => {
         if (touchDrag) {
           touchDrag.armed = true;
+          touchDrag.startY = touchDrag.lastY ?? touchDrag.startY;
           card.classList.add("is-card-armed");
+          if (navigator.vibrate) navigator.vibrate(15);
         }
       }, LONG_PRESS_MS);
     }, { passive: true });
     workspace.addEventListener("touchmove", (event) => {
       if (!touchDrag || event.touches.length !== 1) return;
       const touch = event.touches[0];
+      touchDrag.lastY = touch.clientY;
       if (!touchDrag.armed) {
-        if (Math.abs(touch.clientY - touchDrag.startY) > MOVE_THRESHOLD_PX) {
+        if (Math.abs(touch.clientY - touchDrag.startY) > 16) {
           clearTimeout(touchDrag.timer);
           touchDrag = null;
         }
@@ -8320,6 +8334,10 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     };
     workspace.addEventListener("touchend", finishTouch);
     workspace.addEventListener("touchcancel", finishTouch);
+
+    workspace.addEventListener("contextmenu", (event) => {
+      if (event.target.closest(cardSelector)) event.preventDefault();
+    });
 
     // 拖动结束后的 click 不误触 (计划原有, 现两页一致)
     workspace.addEventListener("click", (event) => {
@@ -9300,7 +9318,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     cardSelector: ".plan-card",
     keyOf: (card) => card.dataset.planCard,
     canStart: (target) => !target.closest(
-      "input, textarea, [contenteditable='true'], .plan-item, .plan-add-space, .calendar-view",
+      "input, textarea, [contenteditable='true'], .plan-item, .calendar-view",
     ),
     onOrder: (order) => { state.cardOrder = order; saveState(); },
     onFinish: () => renderPlan(),
@@ -9577,14 +9595,15 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     const touch = event.touches[0];
     itemTouchDragState = { row, itemId: row.dataset.planId, startY: touch.clientY, lastY: touch.clientY, active: false, armed: false, ghost: null };
     itemTouchDragState.timer = setTimeout(() => {
-      if (itemTouchDragState) { itemTouchDragState.armed = true; row.classList.add("is-card-armed"); }
+      if (itemTouchDragState) { itemTouchDragState.armed = true; itemTouchDragState.startY = itemTouchDragState.lastY; row.classList.add("is-card-armed"); if (navigator.vibrate) navigator.vibrate(15); }
     }, 2000);
   }, { passive: true });
   planWorkspace.addEventListener("touchmove", (event) => {
     if (!itemTouchDragState || event.touches.length !== 1) return;
     const touch = event.touches[0];
     if (!itemTouchDragState.armed) {
-      if (Math.abs(touch.clientY - itemTouchDragState.startY) > 7) {
+      itemTouchDragState.lastY = touch.clientY;
+      if (Math.abs(touch.clientY - itemTouchDragState.startY) > 16) {
         clearTimeout(itemTouchDragState.timer); itemTouchDragState = null;
       }
       return;
