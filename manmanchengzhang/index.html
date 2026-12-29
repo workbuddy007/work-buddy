@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v98" />
+    <meta name="app-version" content="v99" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6200,6 +6200,11 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 .plan-card,.review-card{user-select:none;-webkit-user-select:none}
 .plan-card input,.plan-card textarea,.review-card textarea{user-select:text;-webkit-user-select:text}
 .plan-cards.is-sorting,.review-cards.is-sorting{user-select:none;-webkit-user-select:none}
+
+/* v99 bu 2026-12-29 发芽截图: 最新气泡被输入框挡住一半
+   消息区底部留白+滚动内边距, 滚到底时最后一句完整露出不贴输入框 */
+.sprout-messages{padding-bottom:20px;scroll-padding-bottom:20px}
+.sprout-message{flex:none}
 
 </style>
   </head>
@@ -13702,6 +13707,28 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     throw lastError || new Error("免费模型暂时不可用");
   }
 
+  function realNowText() {
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const weekday = "日一二三四五六"[now.getDay()];
+    let timezone = "";
+    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* ignore */ }
+    return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())} 星期${weekday}${timezone ? `（${timezone}）` : ""}`;
+  }
+  function localTimeAnswer(text) {
+    const t = String(text || "").trim();
+    const askTime = /(?:现在|当前|此刻|这会儿).{0,4}(?:几点|什么时间|几时)|问你现在几点|现在几点/.test(t);
+    const askDate = /(?:今天|今日|现在).{0,4}(?:几号|几月几号|什么日期|星期几|周几)|今天星期几/.test(t);
+    if (!askTime && !askDate) return "";
+    const now = new Date();
+    const weekday = "日一二三四五六"[now.getDay()];
+    const period = now.getHours() < 6 ? "凌晨" : now.getHours() < 12 ? "上午" : now.getHours() < 14 ? "中午" : now.getHours() < 18 ? "下午" : "晚上";
+    const hour12 = now.getHours() % 12 || 12;
+    const dateText = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日星期${weekday}`;
+    return askTime
+      ? `现在是${dateText}${period}${hour12}:${String(now.getMinutes()).padStart(2, "0")}。`
+      : `今天是${dateText}。`;
+  }
   function systemPrompt() {
     const now = new Date();
     const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -13714,13 +13741,18 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       "工具返回 verified=true 才算保存成功；只能依据 persistence 字段说明保存到了本机或云端。",
       "工具失败时如实说明失败原因，不得谎称成功。",
       "回答语气可爱、活泼、温柔，偶尔俏皮，不说教；日常聊天一般一到四句话，不写长篇解释，处理工作台操作时只说明结果和关键数据。",
-      `当前日期：${dateKey}。`,
+      `用户手机当前真实日期时间：${realNowText()}。问现在几点/今天几号/星期几必须按这个回答，绝不猜测。`,
       "模块范围：首页时间轴任务、计划、四象限日记、复盘、记账和储蓄。",
     ].join("\n");
   }
 
   async function localIntentAnswer(question, tools) {
     const text = String(question || "").trim();
+    const timeAnswer = localTimeAnswer(text); // v99 真实时间本地直答
+    if (timeAnswer) return timeAnswer;
+    if (/^(谢谢|多谢|辛苦了)[呀啊！!。\s]*$/.test(text)) return "不客气，我在呢。";
+    if (/你是谁|你叫什么/.test(text)) return "我是发芽，你工作台里的小助手。";
+    if (/你能做什么|你会什么|有什么功能/.test(text)) return "我能帮你记账、安排任务、记日记和复盘，你一句话告诉我就行。";
     if (/时间轴.*(下滑|展开|打不开|不动)|怎么.*展开时间轴/.test(text)) {
       return "时间轴默认已经展开，在左侧刻度区单指上下滑就能拉伸或压缩。";
     }
@@ -13752,7 +13784,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   async function quickLocalAnswer(question, tools) {
     return (
       (await localIntentAnswer(question, tools)) ||
-      "这条没处理成功，再发我一次。"
+      "我在呢，这句我刚才没接上，你换个说法再跟我说一次。"
     );
   }
 
@@ -13936,6 +13968,15 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     renderMessages();
   }
 
+  // v99 自动滚底：同步滚不够，布局/键盘动画后补滚，最新气泡不被输入框挡
+  function scrollMessagesToBottom(list) {
+    const target = list || panel?.querySelector(".sprout-messages");
+    if (!target) return;
+    const go = () => { target.scrollTop = target.scrollHeight; };
+    go();
+    requestAnimationFrame(() => { go(); requestAnimationFrame(go); });
+    [60, 180, 400].forEach((ms) => setTimeout(go, ms));
+  }
   function renderMessages() {
     const list = panel?.querySelector(".sprout-messages");
     if (!list) return;
@@ -13949,7 +13990,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       )
       .join("");
     keep.forEach((node) => list.append(node));
-    list.scrollTop = list.scrollHeight;
+    scrollMessagesToBottom(list);
   }
 
   function openPanel() {
@@ -14016,15 +14057,13 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         node.style.removeProperty("height");
       }
       node.style.maxHeight = `${Math.max(240, vvHeight - 20)}px`;
-      const messages = node.querySelector(".sprout-messages");
-      if (messages) messages.scrollTop = messages.scrollHeight;
+      scrollMessagesToBottom(node.querySelector(".sprout-messages"));
     };
     const keepInputVisible = (event) => {
       if (!event.target.matches("input, textarea, [contenteditable='true']")) return;
       setTimeout(() => {
         event.target.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        const messages = node.querySelector(".sprout-messages");
-        if (messages) messages.scrollTop = messages.scrollHeight;
+        scrollMessagesToBottom(node.querySelector(".sprout-messages"));
       }, 120);
     };
     viewport?.addEventListener("resize", sync);
@@ -14780,6 +14819,35 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     return String(text || "").trim().replace(/^[，。；;、\s]+|[，。；;、\s]+$/g, "").trim();
   }
 
+  // v99 真实时间（bu 截图：16:38 问现在几点答成 15:45）：手机当前时间现算，
+  // 时间/日期类提问本地直接答，不让模型猜；调用豆包时也把完整真实时间传过去。
+  function nowInfo() {
+    const now = new Date();
+    const weekday = "日一二三四五六"[now.getDay()];
+    let timezone = "";
+    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* ignore */ }
+    return {
+      now,
+      date: dateKey(now),
+      time: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+      weekday,
+      timezone,
+    };
+  }
+  function localTimeAnswer(text) {
+    const t = clean(text);
+    const askTime = /(?:现在|当前|此刻|这会儿).{0,4}(?:几点|什么时间|几时)|问你现在几点|现在几点/.test(t);
+    const askDate = /(?:今天|今日|现在).{0,4}(?:几号|几月几号|什么日期|星期几|周几)|今天星期几/.test(t);
+    if (!askTime && !askDate) return "";
+    const { now, weekday } = nowInfo();
+    const period = now.getHours() < 6 ? "凌晨" : now.getHours() < 12 ? "上午" : now.getHours() < 14 ? "中午" : now.getHours() < 18 ? "下午" : "晚上";
+    const hour12 = now.getHours() % 12 || 12;
+    const dateText = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日星期${weekday}`;
+    return askTime
+      ? `现在是${dateText}${period}${hour12}:${pad(now.getMinutes())}。`
+      : `今天是${dateText}。`;
+  }
+
   /* ---------- 解析 ---------- */
 
   function parseAmount(text) {
@@ -14958,7 +15026,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   }
   function isQuestion(text) {
     return isComplaintOrQuestion(text) || isNegation(text)
-      || (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋|能不能|可以吗/.test(text) && !/花了|买了|工资/.test(text));
+      || (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋|能不能|可以吗|几点|几号|星期几|周几|什么时间/.test(text) && !/花了|买了|工资/.test(text));
   }
   // 本地兜底完成任务：只认「刚才那条/任务名+完成」，不抢日记「看完了电影」
   function parseComplete(text) {
@@ -15082,13 +15150,22 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 
   /* ---------- 回执 UI（发芽面板内） ---------- */
 
+  // v99 自动滚底（bu 截图：最新气泡被输入框挡住一半）：同步滚一次不够，
+  // 气泡高度/输入框回缩/键盘动画后布局还会变，下一帧和稍后各补滚一次。
+  function scrollToBottom(list) {
+    if (!list) return;
+    const go = () => { list.scrollTop = list.scrollHeight; };
+    go();
+    requestAnimationFrame(() => { go(); requestAnimationFrame(go); });
+    [60, 180, 400].forEach((ms) => setTimeout(go, ms));
+  }
   function appendBubble(list, role, html) {
     const div = document.createElement("div");
     div.dataset.keep = "1"; // v82: 不被发芽 renderMessages 刷新冲掉
     div.className = `sprout-message${role === "user" ? " is-user" : ""}`;
     div.innerHTML = html;
     list.append(div);
-    list.scrollTop = list.scrollHeight;
+    scrollToBottom(list);
     return div;
   }
 
@@ -15162,7 +15239,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     } catch (error) {
       entry.bubble.innerHTML = `<p>没撤销掉：${esc(error.message || "撤销失败")}。</p>`;
     }
-    entry.list.scrollTop = entry.list.scrollHeight;
+    scrollToBottom(entry.list);
     return true;
   }
 
@@ -15180,7 +15257,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     } catch (error) {
       bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
     }
-    list.scrollTop = list.scrollHeight;
+    scrollToBottom(list);
   }
 
   /* ---------- AI 助手（bu 2026-12-26：「我要的就是ai助手」，改接豆包） ----------
@@ -15219,13 +15296,16 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   }
   // v98 每次请求带上下文：当前日期时间、当前页面、最近一次操作、近三天任务（供指代解析）
   function aiContext() {
-    const now = new Date();
+    const info = nowInfo(); // v99 手机真实日期时间（含秒/时区），每次请求现算
     const tasks = recentTasks().slice(0, 30).map((t) => ({
       id: t.id, name: t.name, date: t.date, time: t.time || "", completed: Boolean(t.completed),
     }));
     return {
-      now: `${dateKey(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-      weekday: "日一二三四五六"[now.getDay()],
+      now: `${info.date} ${info.time}`,
+      date: info.date,
+      time: info.time,
+      weekday: info.weekday,
+      timezone: info.timezone,
       page: currentPage(),
       last_action: freshLastAction(),
       tasks,
@@ -15233,7 +15313,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   }
   function aiSystemPrompt() {
     return `你是「慢慢成长」App 的助手发芽。用户消息是 JSON：{"context":{now,weekday,page,last_action,tasks},"text":"用户原话"}。
-用 context 理解口语指代：「刚才那条/上一条」指 last_action（30分钟内最近一次操作，recordId 是它的记录 id）；「明天下午/后天」按 now 推算日期时间；完成任务时从 tasks 里找对应 id。
+context.now 是用户手机当前真实日期时间（含秒），问现在几点/今天几号/星期几必须按 context.now 回答，绝不猜测或编造。用 context 理解口语指代：「刚才那条/上一条」指 last_action（30分钟内最近一次操作，recordId 是它的记录 id）；「明天下午/后天」按 now 推算日期时间；完成任务时从 tasks 里找对应 id。
 只返回一个 JSON 对象，不要 markdown、不要代码块、不要解释：
 {"action":"chat|add_timeline|update_timeline|complete_timeline|add_diary|add_review|add_ledger|undo","reply":"一句简短中文","data":{}}
 
@@ -15253,12 +15333,15 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 「看完了《功夫熊猫4》记到日记里面的做了什么」→ {"action":"add_diary","reply":"已记到日记·做了什么","data":{"quadrant":"did","content":"看完了《功夫熊猫4》"}}
 「你干嘛放到碎碎念」→ {"action":"chat","reply":"抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。","data":{}}
 「不要记这个」→ {"action":"chat","reply":"好，不记。","data":{}}
+「现在几点」→ {"action":"chat","reply":"现在是<按 context.now 说的真实时间>。","data":{}}
 「刚才那条完成了」→ {"action":"complete_timeline","reply":"好，标完成了","data":{"target_id":"<last_action.recordId>","match_name":""}}
 「改到4点」（承接 last_action）→ {"action":"update_timeline","reply":"已改到16:00","data":{"target_id":"<last_action.recordId>","match_name":"","time":"16:00","date":"","new_name":""}}
 「明天下午3点剪视频」→ {"action":"add_timeline","reply":"已安排","data":{"name":"剪视频","date":"<明天>","time":"15:00"}}`;
   }
 
   function normalizeAi(parsed, originalText) {
+    const timeAnswer = localTimeAnswer(originalText || "");
+    if (timeAnswer) return { chat: timeAnswer }; // v99 时间问题以手机真实时间为准，模型答错也纠正
     // v90：原文明确说了日记象限（如「记录做了什么：…」），不听 AI 猜成闲聊/碎碎念，直接记
     const explicit = explicitDiaryItem(originalText || "");
     if (explicit) return explicit;
@@ -15406,12 +15489,20 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         { role: "user", content: JSON.stringify({ context: aiContext(), text }) },
       ],
     });
-    const content = json?.choices?.[0]?.message?.content || "";
-    const match = String(content).match(/\{[\s\S]*\}/);
-    if (!match) throw new Error("AI 回复看不懂");
-    const item = normalizeAi(JSON.parse(match[0]), text);
-    if (!item) throw new Error("AI 回复看不懂");
-    return item;
+    const content = String(json?.choices?.[0]?.message?.content || "").trim();
+    if (!content) throw new Error("AI 回复看不懂");
+    // v99 返回格式兜底（bu 追问普通问题报「没处理成功」）：模型偶尔不回 JSON
+    // 直接回纯文本聊天，旧代码抛错走回退再报错；纯文本就当 chat 回复展示。
+    const match = content.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        const item = normalizeAi(JSON.parse(match[0]), text);
+        if (item) return item;
+      } catch { /* JSON 坏了落到纯文本兜底 */ }
+    }
+    const plain = clean(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    if (plain && !plain.startsWith("{")) return { chat: localTimeAnswer(text) || plain };
+    throw new Error("AI 回复看不懂");
   }
 
   async function recordWithAi(panel, form, originalText) {
@@ -15434,7 +15525,13 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         const hit = CATEGORY_KEYWORDS.find(([, re]) => re.test(originalText));
         if (hit) {
           bubble.innerHTML = `<p>${esc(fallbackNote)} 听起来是「${esc(hit[0])}」，告诉我金额我就记上。</p>`;
-          list.scrollTop = list.scrollHeight;
+          scrollToBottom(list);
+          return;
+        }
+        // v99 普通提问直接走聊天回复，不再交回原对话报「这条没处理成功」
+        if (isQuestion(originalText) || localTimeAnswer(originalText)) {
+          bubble.innerHTML = `<p>${esc(localTimeAnswer(originalText) || "我在呢，这句我刚才没接上，你换个说法再问我一次。")}</p>`;
+          scrollToBottom(list);
           return;
         }
         // 本地也分不了：留一句回退说明，交回发芽原对话
@@ -15451,12 +15548,12 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       if (lastUndo) { bubble.remove(); runUndo(lastUndo); }
       else if (freshLastAction()) { try { await rollbackLastAction(); bubble.innerHTML = `<p>已撤销。</p>`; } catch (e) { bubble.innerHTML = `<p>没撤销掉：${esc(e.message || "撤销失败")}。</p>`; } }
       else bubble.innerHTML = `<p>没有可撤销的。</p>`;
-      list.scrollTop = list.scrollHeight;
+      scrollToBottom(list);
       return;
     }
     if (item.chat) {
       bubble.innerHTML = `<p>${esc(item.chat)}${fallbackNote ? ` ${esc(fallbackNote)}` : ""}</p>`;
-      list.scrollTop = list.scrollHeight;
+      scrollToBottom(list);
       return;
     }
     try {
@@ -15468,7 +15565,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     } catch (error) {
       bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
     }
-    list.scrollTop = list.scrollHeight;
+    scrollToBottom(list);
   }
 
   /* ---------- AI 设置界面（助手面板齿轮） ---------- */
@@ -15573,6 +15670,18 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         else appendBubble(list, "assistant", `<p>没有可撤销的。</p>`);
       }
       return;
+    }
+    // v99 现在几点/今天几号：手机真实时间本地直接答，不等模型、不报错
+    if (panel && localTimeAnswer(text)) {
+      const list = panel.querySelector(".sprout-messages");
+      if (list) {
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = "";
+        appendBubble(list, "user", `<p>${esc(text)}</p>`);
+        appendBubble(list, "assistant", `<p>${esc(localTimeAnswer(text))}</p>`);
+        return;
+      }
     }
     // v98 有 Key 先走豆包结构化 action（带上下文）；提问/否定由前端安全闸强制 chat。
     // 无 Key/豆包连续失败才走下面本地规则兜底。
