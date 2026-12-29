@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v97" />
+    <meta name="app-version" content="v98" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14951,26 +14951,101 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     };
   }
 
+  // v98 否定句一律 chat：不要记/别写/不用记/不要撤销…（「不要忘了」是提醒，不算否定）
+  function isNegation(text) {
+    return /(?:不要|别|不用|无需|不必)(?:再)?(?:记|记录|写|放|加|存|撤销|完成)/.test(text)
+      || /不是(?:让你|叫你|说记|说放|这个意思)|我没(?:说|让)(?:要|你)|先别/.test(text);
+  }
+  function isQuestion(text) {
+    return isComplaintOrQuestion(text) || isNegation(text)
+      || (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋|能不能|可以吗/.test(text) && !/花了|买了|工资/.test(text));
+  }
+  // 本地兜底完成任务：只认「刚才那条/任务名+完成」，不抢日记「看完了电影」
+  function parseComplete(text) {
+    if (!/完成|做完|搞定|打勾/.test(text) || isQuestion(text)) return null;
+    const tools = window.SlowGrowthWorkspaceTools;
+    let tasks = [];
+    try { tasks = [...(tools?.query({ module: "home", date: dateKey(new Date()) })?.tasks || []),
+      ...(tools?.query({ module: "home", date: addDays(1) })?.tasks || [])]; } catch { /* ignore */ }
+    const byName = tasks.find((t) => !t.completed && t.name && text.includes(t.name.replace(/^\d{1,2}:\d{2}(?:-\d{1,2}:\d{2})?\s*/, "")));
+    if (byName) return { action: "complete_timeline", module: "home", data: { target_id: byName.id, match_name: byName.name } };
+    const last = freshLastAction();
+    if (/刚才|上一条|那条|这个任务|这件事/.test(text) && last?.recordId)
+      return { action: "complete_timeline", module: "home", data: { target_id: last.recordId } };
+    return null;
+  }
+  function parseUpdate(text) {
+    if (!/改到|改成|推迟到|提前到|换到/.test(text) || isQuestion(text)) return null;
+    const timeInfo = parseTime(text) || (() => { const m = text.match(/(\d{1,2})\s*点/); return m ? { time: `${pad(Number(m[1]) < 8 ? Number(m[1]) + 12 : Number(m[1]))}:00` } : null; })();
+    if (!timeInfo) return null;
+    const last = freshLastAction();
+    return { action: "update_timeline", module: "home", summary: last?.summary || "", data: { target_id: last?.recordId || "", match_name: "", time: timeInfo.time } };
+  }
   function classify(text) {
     const t = clean(text);
     if (!t || t.length < 2) return null;
-    if (isComplaintOrQuestion(t)) return null; // 抱怨/提问不记
-    if (/[?？]|多少|有没有|怎么样|是什么|为什么|怎么|干嘛|咋/.test(t) && !/花了|买了|工资/.test(t)) return null; // 提问走对话
-    return parseLedger(t) || parseReview(t) || parseTask(t) || parseDiary(t);
+    if (isQuestion(t)) return null; // 提问/抱怨/否定不记，走 chat
+    return parseUpdate(t) || parseComplete(t) || parseLedger(t) || parseReview(t) || parseTask(t) || parseDiary(t);
   }
 
   /* ---------- 直接写入 + 撤销 ---------- */
 
+  function recentTasks() {
+    const tools = window.SlowGrowthWorkspaceTools;
+    try {
+      return [addDays(-1), dateKey(new Date()), addDays(1)].flatMap((date) =>
+        (tools?.query({ module: "home", date })?.tasks || []).map((t) => ({ ...t, date })));
+    } catch { return []; }
+  }
+  function findTask(data) {
+    const tasks = recentTasks();
+    if (data?.target_id) { const hit = tasks.find((t) => t.id === data.target_id); if (hit) return hit; }
+    const name = clean(data?.match_name || data?.name || "");
+    if (name) return tasks.find((t) => t.name === name) || tasks.find((t) => t.name.includes(name) || name.includes(t.name.replace(/^\d{1,2}:\d{2}(?:-\d{1,2}:\d{2})?\s*/, ""))) || null;
+    const last = freshLastAction();
+    if (last?.recordId) return tasks.find((t) => t.id === last.recordId) || null;
+    return null;
+  }
   async function commit(item) {
     const tools = window.SlowGrowthWorkspaceTools;
     if (!tools?.execute) throw new Error("工作台工具还没准备好");
     if (item.module === "ledger") {
       const result = await tools.execute("workspace_change", { module: "transaction", action: "create", data: item.data });
-      return { result, undo: () => tools.execute("workspace_change", { module: "transaction", action: "delete", id: result?.record?.id, data: {} }) };
+      return { result, before: null, undo: () => tools.execute("workspace_change", { module: "transaction", action: "delete", id: result?.record?.id, data: {} }) };
+    }
+    if (item.action === "complete_timeline") {
+      const target = findTask(item.data);
+      if (!target) throw new Error("没找到要完成的任务，告诉我任务名");
+      if (target.completed) return { result: { ok: true, verified: true, record: target }, already: true, undo: async () => ({ ok: true }) };
+      const before = { name: target.name, date: target.date, time: target.time, endTime: target.endTime, completed: Boolean(target.completed) };
+      const result = await tools.execute("workspace_change", { module: "home", action: "update", id: target.id, data: { completed: true } });
+      item.data = { ...item.data, target_id: target.id, match_name: target.name };
+      return { result, before, undo: () => tools.execute("workspace_change", { module: "home", action: "update", id: target.id, data: before }) };
+    }
+    if (item.action === "update_timeline") {
+      const target = findTask(item.data);
+      if (!target) throw new Error("没找到要改的任务，告诉我任务名");
+      const before = { name: target.name, date: target.date, time: target.time, endTime: target.endTime, completed: Boolean(target.completed) };
+      const patch = {};
+      if (item.data.new_name) patch.name = item.data.new_name;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(item.data.date || "")) patch.date = item.data.date;
+      if (/^\d{2}:\d{2}$/.test(item.data.time || "")) {
+        patch.time = item.data.time;
+        // 结束时间按原时长平移
+        const toMin = (t) => { const [h, m] = String(t || "").split(":").map(Number); return h * 60 + (m || 0); };
+        if (target.endTime && toMin(target.endTime) > toMin(target.time)) {
+          const end = toMin(item.data.time) + (toMin(target.endTime) - toMin(target.time));
+          patch.endTime = `${pad(Math.min(23, Math.floor(end / 60)))}:${pad(end % 60)}`;
+        }
+      }
+      if (!Object.keys(patch).length) throw new Error("要改成什么时间？");
+      const result = await tools.execute("workspace_change", { module: "home", action: "update", id: target.id, data: patch });
+      item.data = { ...item.data, target_id: target.id, match_name: patch.name || target.name };
+      return { result, before, undo: () => tools.execute("workspace_change", { module: "home", action: "update", id: target.id, data: before }) };
     }
     if (item.module === "home") {
       const result = await tools.execute("workspace_change", { module: "home", action: "create", data: item.data });
-      return { result, undo: () => tools.execute("workspace_change", { module: "home", action: "delete", id: result?.record?.id, data: {} }) };
+      return { result, before: null, undo: () => tools.execute("workspace_change", { module: "home", action: "delete", id: result?.record?.id, data: {} }) };
     }
     if (item.module === "diary") {
       const today = dateKey(new Date());
@@ -14980,7 +15055,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         module: "diary", action: "update",
         data: { date: today, texts: { [item.data.quadrant]: next } },
       });
-      return { result, undo: () => tools.execute("workspace_change", { module: "diary", action: "update", data: { date: today, texts: { [item.data.quadrant]: current } } }) };
+      return { result, before: { date: today, quadrant: item.data.quadrant, text: current }, undo: () => tools.execute("workspace_change", { module: "diary", action: "update", data: { date: today, texts: { [item.data.quadrant]: current } } }) };
     }
     if (item.module === "review") {
       const today = dateKey(new Date());
@@ -14991,13 +15066,15 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         module: "review", action: "update",
         data: { date: today, [item.data.field]: next },
       });
-      return { result, undo: () => tools.execute("workspace_change", { module: "review", action: "update", data: { date: today, [item.data.field]: current } }) };
+      return { result, before: { date: today, field: item.data.field, text: current }, undo: () => tools.execute("workspace_change", { module: "review", action: "update", data: { date: today, [item.data.field]: current } }) };
     }
     throw new Error("未知模块");
   }
 
   function receiptText(item) {
     if (item.module === "ledger") return `已记到记账 ¥${item.data.amount} · ${item.data.category}`;
+    if (item.action === "complete_timeline") return `已完成：${item.data.match_name || item.summary || "任务"}`;
+    if (item.action === "update_timeline") return `已改${item.data.time ? `到 ${item.data.time}` : ""}：${item.data.match_name || item.summary || "任务"}`;
     if (item.module === "home") return `已记到计划任务：${item.summary}`;
     if (item.module === "diary") { const labels = { ate: "吃了什么", did: "做了什么", thoughts: "碎碎念", gratitude: "感恩" }; return `已记到日记·${labels[item.data.quadrant] || "日记"}：${item.data.content}`; }
     return `已记到复盘：${item.data.content}`;
@@ -15018,6 +15095,52 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   // v93 撤销只认两种：点回执的「撤销」按钮，或单独发送「撤销」。
   // 按钮 tabindex=-1，避免回车发送下一句时误触上条回执的撤销（bu 截图「记到日记」→「已撤销」）。
   let lastUndo = null;
+  // v98 单步记忆 lastAction：只记最近一次操作，30 分钟内作上下文指代，含 before 快照供 undo 回滚
+  const LAST_ACTION_KEY = "sprout-last-action";
+  const LAST_ACTION_TTL = 30 * 60 * 1000;
+  let lastOperation = null;
+  try { lastOperation = JSON.parse(localStorage.getItem(LAST_ACTION_KEY) || localStorage.getItem("slowgrowth-assistant-last-op") || "null"); } catch { /* ignore */ }
+  function freshLastAction() {
+    if (!lastOperation) return null;
+    const at = Date.parse(lastOperation.at || "") || lastOperation.atMs || 0;
+    return Date.now() - at <= LAST_ACTION_TTL ? lastOperation : null;
+  }
+  function rememberOp(item, result, before) {
+    lastOperation = {
+      id: `op-${Date.now()}`,
+      action: item.action || item.module,
+      module: item.module,
+      recordId: result?.record?.id || item.data?.target_id || null,
+      summary: receiptText(item),
+      before: before ?? null,
+      at: new Date().toISOString(),
+      atMs: Date.now(),
+    };
+    try { localStorage.setItem(LAST_ACTION_KEY, JSON.stringify(lastOperation)); } catch { /* ignore */ }
+  }
+  function clearLastAction() {
+    lastOperation = null;
+    try { localStorage.removeItem(LAST_ACTION_KEY); } catch { /* ignore */ }
+  }
+  // 无内存闭包（刷新后）也能按 before 快照回滚最近一步
+  async function rollbackLastAction() {
+    const last = freshLastAction();
+    if (!last) return false;
+    const tools = window.SlowGrowthWorkspaceTools;
+    let r;
+    if (last.action === "add_timeline" || last.action === "add_ledger") {
+      r = await tools.execute("workspace_change", { module: last.action === "add_ledger" ? "transaction" : "home", action: "delete", id: last.recordId, data: {} });
+    } else if (last.action === "update_timeline" || last.action === "complete_timeline") {
+      r = await tools.execute("workspace_change", { module: "home", action: "update", id: last.recordId, data: last.before || {} });
+    } else if (last.action === "add_diary" && last.before) {
+      r = await tools.execute("workspace_change", { module: "diary", action: "update", data: { date: last.before.date, texts: { [last.before.quadrant]: last.before.text } } });
+    } else if (last.action === "add_review" && last.before) {
+      r = await tools.execute("workspace_change", { module: "review", action: "update", data: { date: last.before.date, [last.before.field]: last.before.text } });
+    } else return false;
+    if (!r?.ok && !r?.verified) throw new Error(r?.error || "撤销失败");
+    clearLastAction();
+    return true;
+  }
   function bindUndo(bubble, list, undo) {
     const entry = { bubble, list, undo, done: false };
     lastUndo = entry;
@@ -15034,6 +15157,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     try {
       const r = await entry.undo();
       if (!r?.ok && !r?.verified) throw new Error(r?.error || "撤销失败");
+      clearLastAction();
       entry.bubble.innerHTML = `<p>已撤销。</p>`;
     } catch (error) {
       entry.bubble.innerHTML = `<p>没撤销掉：${esc(error.message || "撤销失败")}。</p>`;
@@ -15048,8 +15172,9 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     appendBubble(list, "user", `<p>${esc(originalText)}</p>`);
     const bubble = appendBubble(list, "assistant", `<p>记一下…</p>`);
     try {
-      const { result, undo } = await commit(item);
+      const { result, undo, before } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
+      rememberOp(item, result, before);
       bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`;
       bindUndo(bubble, list, undo);
     } catch (error) {
@@ -15086,54 +15211,86 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     try { localStorage.setItem(AI_STORE, JSON.stringify(next)); } catch { /* 本机存不了就本次有效 */ }
   }
 
+  function currentPage() {
+    const active = document.querySelector(".nav-item.is-active")?.dataset?.navPage;
+    const hash = (location.hash || "").replace("#", "");
+    const page = active || hash || "home";
+    return { home: "首页时间轴", plan: "计划", diary: "日记", review: "复盘", ledger: "记账" }[page] || page;
+  }
+  // v98 每次请求带上下文：当前日期时间、当前页面、最近一次操作、近三天任务（供指代解析）
+  function aiContext() {
+    const now = new Date();
+    const tasks = recentTasks().slice(0, 30).map((t) => ({
+      id: t.id, name: t.name, date: t.date, time: t.time || "", completed: Boolean(t.completed),
+    }));
+    return {
+      now: `${dateKey(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+      weekday: "日一二三四五六"[now.getDay()],
+      page: currentPage(),
+      last_action: freshLastAction(),
+      tasks,
+    };
+  }
   function aiSystemPrompt() {
-    const today = dateKey(new Date());
-    return `你是「慢慢成长」App 的助手发芽，负责把用户的一句话准确分类到对应模块，或正常聊天回复。
-今天是 ${today}。只返回一个 JSON 对象，不要 markdown、不要代码块、不要任何解释，格式：
-{"module":"ledger|home|diary|review|chat","reply":"一句简短中文回复","data":{}}
+    return `你是「慢慢成长」App 的助手发芽。用户消息是 JSON：{"context":{now,weekday,page,last_action,tasks},"text":"用户原话"}。
+用 context 理解口语指代：「刚才那条/上一条」指 last_action（30分钟内最近一次操作，recordId 是它的记录 id）；「明天下午/后天」按 now 推算日期时间；完成任务时从 tasks 里找对应 id。
+只返回一个 JSON 对象，不要 markdown、不要代码块、不要解释：
+{"action":"chat|add_timeline|update_timeline|complete_timeline|add_diary|add_review|add_ledger|undo","reply":"一句简短中文","data":{}}
 
-【分类规则】
-1. ledger 记账：只要句子表达「花钱/收入」就归 ledger，data：
-   {"type":"expense或income","amount":数字,"category":"类目","note":"备注"}
-   - amount 必须是用户原文里明确给出的数字，绝对不能编造或猜测；没说金额就用 module=chat 回一句「这笔是餐饮对吧？多少钱，告诉我我记上」，不要猜金额。
-   - 支出类目只能从这 10 个里选：餐饮、交通、购物、日用、通讯、居住、娱乐、医疗、学习、其他。
-   - 收入类目只能从这 3 个里选：工资、兼职、收入。
-   - 类目判定以「具体东西」为准，不要因为「买了」就一律归购物：
-     * 餐饮：一切食物、菜品、食材、水果、饮品、零食、外卖、下馆子、买菜，如盐焗鸡、白切鸡、烤鸭、黄焖鸡、牛肉面、螺蛳粉、奶茶、咖啡、水果、买菜、早餐、火锅、烧烤、蛋糕、零食等 → 餐饮。
-     * 交通：坐车、打车、地铁、公交、高铁、机票、加油、停车、单车、车费、路费 → 交通。
-     * 医疗：买药、医院、挂号、看病、体检、牙科、眼镜、口罩 → 医疗。
-     * 学习：买书、教材、课程、网课、文具、打印、考试报名、学费 → 学习。
-     * 通讯：话费、流量、宽带、网费、充话费 → 通讯。
-     * 居住：房租、水电、燃气、物业、酒店、房贷 → 居住。
-     * 娱乐：电影、游戏、演出、会员、门票、旅游、健身、剧本杀、KTV → 娱乐。
-     * 日用：纸巾、洗衣液、牙膏、洗发水、垃圾袋、超市日用品、寄快递 → 日用。
-     * 购物：衣服、鞋、包、手机、数码、化妆品、饰品等实物商品 → 购物。
-     * 其他：以上都不属于的支出。
-     * 工资/兼职/收入：发工资、兼职报酬、奖金、红包、报销、退款等进账。
-   - note 填简述，可为类目名或具体物品。
-2. home 计划任务：安排/待办/提醒/带日期或时间的行动，data：{"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空字符串"}
-3. diary 日记：记录感受、吃了什么、做了什么、感恩，data：{"quadrant":"ate|did|thoughts|gratitude","content":"去掉指令词后的正文"}\n   - 「记到日记/记到日记里面的做了什么/放到碎碎念」这类是指令，不是正文，content 里绝不能带指令词；用户明确说了象限就用那个象限。\n   - 例：「看完了《功夫熊猫4》记到日记里面的做了什么」→ {"module":"diary","reply":"已记到日记·做了什么","data":{"quadrant":"did","content":"看完了《功夫熊猫4》"}}；只说「记到日记」没内容 → module=chat 问「记什么？」。
-4. review 复盘：总结、反思、学到了、改进，data：{"field":"goal|result|analysis|improvement","content":"原文内容"}
-5. chat 闲聊提问：data 为 {}，reply 正常回答；若识别到消费类目但缺金额，reply 里点明类目并询问金额。
+【action 规则】
+1. chat：提问、咨询、抱怨、纠错、否定句（不要记/别写/不用了）、闲聊、信息不足（如消费没说金额、只说「记到日记」没内容）一律 chat，data={}，reply 正常回答或追问。绝不能因为句子里出现「记/日记/撤销」等词就误触发写入或撤销。
+2. add_timeline：新增安排/待办/提醒。data={"name":"任务名","date":"YYYY-MM-DD","time":"HH:MM或空"}。明天下午3点=明天日期+15:00。
+3. update_timeline：改已有任务的时间/日期/名字（如「改到4点」「刚才那条改到明天下午」）。data={"target_id":"tasks 或 last_action 的 id","match_name":"任务名","time":"HH:MM或空","date":"YYYY-MM-DD或空","new_name":"新名或空"}。只改用户说的字段，其余填空。
+4. complete_timeline：用户明确说某任务完成了/做完了/打勾。data={"target_id":"tasks 里的 id，找不到填空","match_name":"任务名"}。「刚才那条完成了」target_id 用 last_action.recordId。
+5. add_diary：记录吃了什么/做了什么/碎碎念/感恩。data={"quadrant":"ate|did|thoughts|gratitude","content":"剥掉指令词后的正文"}。明确说了象限用那个；指令词（记到日记里面的做了什么等）绝不进 content。
+6. add_review：总结/反思/学到了/改进。data={"field":"goal|result|analysis|improvement","content":"正文"}。
+7. add_ledger：花钱/收入且金额明确。data={"type":"expense|income","amount":数字,"category":"类目","note":"备注"}。amount 只能用原文数字，绝不编造；没金额走 chat 追问并点明类目。支出类目：餐饮、交通、购物、日用、通讯、居住、娱乐、医疗、学习、其他（按具体东西判：盐焗鸡/买菜/奶茶→餐饮，坐车→交通，买药→医疗，买书→学习，话费→通讯，房租→居住，电影→娱乐，纸巾→日用，衣服数码→购物）；收入类目：工资、兼职、收入。
+8. undo：只有用户明确要求撤销刚才的操作（如「撤销刚才那条」「撤回」）才用，data={}。否定句「不要撤销」走 chat。
 
 【示例】
-- 「买了个盐焗鸡」→ {"module":"chat","reply":"这是餐饮对吧？多少钱，告诉我我记上。","data":{}}
-- 「买了个盐焗鸡 28」→ {"module":"ledger","reply":"已记到餐饮 28 元","data":{"type":"expense","amount":28,"category":"餐饮","note":"盐焗鸡"}}
-- 「坐车花了3」→ ledger 交通 3；「买药 15」→ ledger 医疗 15；「买书 39」→ ledger 学习 39
-- 「发工资 8000」→ ledger 收入 工资 8000
-- 「明天9点剪视频」→ home；「今天心情很好」→ diary thoughts；「学到了要早睡」→ review improvement`;
+「买了个盐焗鸡」→ {"action":"chat","reply":"这是餐饮对吧？多少钱，告诉我我记上。","data":{}}
+「买了个盐焗鸡28」→ {"action":"add_ledger","reply":"已记到餐饮28元","data":{"type":"expense","amount":28,"category":"餐饮","note":"盐焗鸡"}}
+「看完了《功夫熊猫4》记到日记里面的做了什么」→ {"action":"add_diary","reply":"已记到日记·做了什么","data":{"quadrant":"did","content":"看完了《功夫熊猫4》"}}
+「你干嘛放到碎碎念」→ {"action":"chat","reply":"抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。","data":{}}
+「不要记这个」→ {"action":"chat","reply":"好，不记。","data":{}}
+「刚才那条完成了」→ {"action":"complete_timeline","reply":"好，标完成了","data":{"target_id":"<last_action.recordId>","match_name":""}}
+「改到4点」（承接 last_action）→ {"action":"update_timeline","reply":"已改到16:00","data":{"target_id":"<last_action.recordId>","match_name":"","time":"16:00","date":"","new_name":""}}
+「明天下午3点剪视频」→ {"action":"add_timeline","reply":"已安排","data":{"name":"剪视频","date":"<明天>","time":"15:00"}}`;
   }
 
   function normalizeAi(parsed, originalText) {
     // v90：原文明确说了日记象限（如「记录做了什么：…」），不听 AI 猜成闲聊/碎碎念，直接记
     const explicit = explicitDiaryItem(originalText || "");
     if (explicit) return explicit;
-    // v94 豆包把抱怨/提问判成日记也不写，只回复
-    if (isComplaintOrQuestion(originalText || "")) return { chat: "抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。" };
+    // v98 前端安全闸：提问/咨询/抱怨/否定一律 chat，豆包判错也不写不撤销
+    if (isQuestion(originalText || "")) {
+      const r = clean(parsed?.reply || "");
+      return { chat: isComplaintOrQuestion(originalText || "") ? "抱歉，我记错位置了。你告诉我记到哪一栏、记什么，我再记。" : isNegation(originalText || "") ? "好，不记。" : (r || "嗯，我在。") };
+    }
     if (!parsed || typeof parsed !== "object") return null;
     const d = parsed.data || {};
     const reply = clean(parsed.reply || "");
-    if (parsed.module === "ledger") {
+    // v98 action 协议（兼容旧 module 字段）
+    const action = parsed.action || { ledger: "add_ledger", home: "add_timeline", diary: "add_diary", review: "add_review", chat: "chat" }[parsed.module] || "chat";
+    if (action === "undo") {
+      if (!/撤销|撤回|取消刚才|不要刚才/.test(originalText || "")) return { chat: reply || "嗯，我在。" };
+      return { action: "undo", chat: null };
+    }
+    if (action === "update_timeline") {
+      const target = findTask({ target_id: d.target_id || d.id, match_name: d.match_name || d.name });
+      if (!target) return { chat: "没找到要改的任务，告诉我任务名。" };
+      const time = /^\d{2}:\d{2}$/.test(d.time || "") ? d.time : "";
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : "";
+      const newName = clean(d.new_name || "");
+      if (!time && !date && !newName) return { chat: reply || "要改成什么时间？" };
+      return { action, module: "home", summary: target.name, data: { target_id: target.id, match_name: target.name, time, date, new_name: newName } };
+    }
+    if (action === "complete_timeline") {
+      const target = findTask({ target_id: d.target_id || d.id, match_name: d.match_name || d.name });
+      if (!target) return { chat: "没找到要完成的任务，告诉我任务名。" };
+      return { action, module: "home", summary: target.name, data: { target_id: target.id, match_name: target.name } };
+    }
+    if (action === "add_ledger") {
       const amount = Number(d.amount);
       if (!(amount > 0)) return { chat: reply || "金额是多少？告诉我我记上。" };
       const income = d.type === "income";
@@ -15141,23 +15298,23 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       const category = cats.includes(d.category) ? d.category : (income ? "收入" : "其他");
       const note = clean(d.note || "") || (category === "其他" ? "" : category);
       return {
-        module: "ledger", moduleLabel: "记账",
+        action, module: "ledger", moduleLabel: "记账",
         summary: `${income ? "收入" : "支出"} ¥${amount.toFixed(2)} · ${category}`,
         data: { type: income ? "income" : "expense", amount, note: note.slice(0, 60), category, createdAt: Date.now() },
       };
     }
-    if (parsed.module === "home") {
+    if (action === "add_timeline") {
       const name = clean(d.name || "");
       if (!name) return { chat: reply || "要记什么任务？" };
       const date = /^\d{4}-\d{2}-\d{2}$/.test(d.date || "") ? d.date : dateKey(new Date());
       const time = /^\d{2}:\d{2}$/.test(d.time || "") ? d.time : "";
       return {
-        module: "home", moduleLabel: "计划任务",
+        action, module: "home", moduleLabel: "计划任务",
         summary: `${name} · ${date.slice(5).replace("-", "月")}日${time ? ` ${time}` : ""}`,
         data: { name: name.slice(0, 80), date, ...(time ? { time } : {}) },
       };
     }
-    if (parsed.module === "diary") {
+    if (action === "add_diary") {
       // v89：AI 返回也再剥一遍指令词，原文明确象限优先于 AI 猜的
       const fromOriginal = stripDiaryInstruction(originalText);
       const fromAi = stripDiaryInstruction(d.content || "");
@@ -15165,13 +15322,13 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       if (!content) return { chat: reply || "记什么？告诉我我就记到日记。" };
       const quadrant = fromOriginal.quadrant
         || (["ate", "did", "thoughts", "gratitude"].includes(d.quadrant) ? d.quadrant : "thoughts");
-      return { module: "diary", moduleLabel: "日记", summary: content, data: { quadrant, content: content.slice(0, 500) } };
+      return { action, module: "diary", moduleLabel: "日记", summary: content, data: { quadrant, content: content.slice(0, 500) } };
     }
-    if (parsed.module === "review") {
+    if (action === "add_review") {
       const field = ["goal", "result", "analysis", "improvement"].includes(d.field) ? d.field : "analysis";
       const content = clean(d.content || "") || clean(originalText);
       if (!content) return null;
-      return { module: "review", moduleLabel: "复盘", summary: content, data: { field, content: content.slice(0, 500) } };
+      return { action, module: "review", moduleLabel: "复盘", summary: content, data: { field, content: content.slice(0, 500) } };
     }
     return { chat: reply || "嗯，我在。" };
   }
@@ -15246,7 +15403,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       ...arkExtra(s),
       messages: [
         { role: "system", content: aiSystemPrompt() },
-        { role: "user", content: text },
+        { role: "user", content: JSON.stringify({ context: aiContext(), text }) },
       ],
     });
     const content = json?.choices?.[0]?.message?.content || "";
@@ -15290,14 +15447,22 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         return;
       }
     }
+    if (item.action === "undo") {
+      if (lastUndo) { bubble.remove(); runUndo(lastUndo); }
+      else if (freshLastAction()) { try { await rollbackLastAction(); bubble.innerHTML = `<p>已撤销。</p>`; } catch (e) { bubble.innerHTML = `<p>没撤销掉：${esc(e.message || "撤销失败")}。</p>`; } }
+      else bubble.innerHTML = `<p>没有可撤销的。</p>`;
+      list.scrollTop = list.scrollHeight;
+      return;
+    }
     if (item.chat) {
       bubble.innerHTML = `<p>${esc(item.chat)}${fallbackNote ? ` ${esc(fallbackNote)}` : ""}</p>`;
       list.scrollTop = list.scrollHeight;
       return;
     }
     try {
-      const { result, undo } = await commit(item);
+      const { result, undo, before } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
+      rememberOp(item, result, before);
       bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`;
       bindUndo(bubble, list, undo);
     } catch (error) {
@@ -15404,8 +15569,18 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       if (list) {
         appendBubble(list, "user", `<p>${esc(text)}</p>`);
         if (lastUndo) runUndo(lastUndo);
+        else if (freshLastAction()) rollbackLastAction().then((ok) => appendBubble(list, "assistant", `<p>${ok ? "已撤销。" : "没有可撤销的。"}</p>`));
         else appendBubble(list, "assistant", `<p>没有可撤销的。</p>`);
       }
+      return;
+    }
+    // v98 有 Key 先走豆包结构化 action（带上下文）；提问/否定由前端安全闸强制 chat。
+    // 无 Key/豆包连续失败才走下面本地规则兜底。
+    if (aiSettings().key && panel && !aiDown) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = "";
+      recordWithAi(panel, event.target, text);
       return;
     }
     // v93 只说「记到日记」没内容：本地直接问记什么，不走豆包、不记、不撤销
@@ -15439,13 +15614,6 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
         input.value = "";
         return;
       }
-    }
-    if (aiSettings().key && panel && !aiDown) {
-      event.preventDefault();
-      event.stopPropagation();
-      input.value = "";
-      recordWithAi(panel, event.target, text);
-      return;
     }
     const item = classify(text);
     if (!item && panel && /记[到进]日记|写[到进]日记/.test(text) && !stripDiaryInstruction(text).content) {
