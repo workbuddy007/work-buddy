@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v102" />
+    <meta name="app-version" content="v103" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6313,6 +6313,19 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
    任务条本体仍只调序不拉伸 (app-inline 手势解耦) */
 .timeline-hour-tick,.timeline-hour-tick__label,.period-dot,.period-dot *{touch-action:none;-webkit-touch-callout:none}
 
+/* v103 bu 2026-12-29: 任务条写了吃饭不能删除、要自由编辑。
+   点任务文字编辑时右侧出 × 删除整条（平时隐藏不占版面），
+   浅绿统一；回车完成、清空离开删条在 app-inline.js。 */
+.task-row .task-delete{
+  position:absolute;right:42px;top:50%;transform:translateY(-50%);
+  width:28px;height:28px;padding:0;border-radius:999px;
+  border:1px solid var(--card-border,#c2e2a6);background:var(--card-bg,#e7f4d6);
+  color:#2e5a42;font-size:18px;line-height:1;cursor:pointer;
+  display:none;place-items:center;z-index:4;touch-action:none;
+  -webkit-tap-highlight-color:transparent}
+.task-row:focus-within .task-delete{display:grid}
+.task-row .task-delete:active{background:#cdeabd}
+
 </style>
   </head>
   <body>
@@ -6416,7 +6429,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   let state = loadState();
   if (stateNeedsMigration) saveState();
   let inlineAddState = null;
-  let editingTaskId = null;
   let draftTaskId = null;
   let dragState = null;
   let touchDragState = null;
@@ -6973,7 +6985,16 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     name.setAttribute("aria-label", "任务文字");
     name.textContent = stripTaskTimeRange(task.name);
 
-    row.append(dot, name, createTaskCheckbox(task));
+    // v103 自由编辑/删除（bu：写了吃饭之后不能删除）：点任务文字进入
+    // 编辑时右侧出现 × 删除整条；平时不显示，不占版面。
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "task-delete";
+    deleteButton.type = "button";
+    deleteButton.dataset.deleteTask = task.id;
+    deleteButton.setAttribute("aria-label", `删除任务 ${stripTaskTimeRange(task.name)}`);
+    deleteButton.textContent = "×";
+
+    row.append(dot, name, deleteButton, createTaskCheckbox(task));
     return row;
   }
 
@@ -6989,54 +7010,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     );
     if (task.completed) checkbox.classList.add("is-checked");
     return checkbox;
-  }
-
-  function createTaskEditRow(task) {
-    const row = document.createElement("div");
-    row.className = "task-row is-editing";
-    row.dataset.taskId = task.id;
-    row.dataset.taskEditRow = task.id;
-    row.dataset.periodId = task.periodId;
-
-    const dot = document.createElement("span");
-    dot.className = "task-dot";
-    dot.setAttribute("aria-hidden", "true");
-
-    const timeRange = document.createElement("div");
-    timeRange.className = "task-edit-time-range";
-    const startInput = createTimeInput(
-      task.time,
-      "task-edit-time",
-      task.id,
-      "任务开始时间",
-    );
-    startInput.classList.add("task-edit-time");
-    const separator = document.createElement("span");
-    separator.className = "period-time-separator";
-    separator.textContent = "—";
-    const taskEndTime = getTaskEndTime(task);
-    const endInput = createTimeInput(
-      taskEndTime,
-      "task-edit-end-time",
-      task.id,
-      "任务结束时间",
-    );
-    endInput.classList.add("task-edit-end-time");
-    endInput.placeholder = "";
-    timeRange.append(startInput, separator, endInput);
-
-    const nameInput = document.createElement("input");
-    nameInput.className = "task-edit-name";
-    nameInput.type = "text";
-    nameInput.value = stripTaskTimeRange(task.name);
-    nameInput.maxLength = 80;
-    nameInput.autocomplete = "off";
-    nameInput.dataset.taskEditName = task.id;
-    nameInput.dataset.inlineField = "true";
-    nameInput.setAttribute("aria-label", "待办内容");
-
-    row.append(dot, timeRange, nameInput, createTaskCheckbox(task));
-    return row;
   }
 
   function createInlineAddRow(period) {
@@ -7070,7 +7043,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 
   function openInlineAdd(periodId = null, lockPeriod = false) {
     if (inlineAddState && !commitInlineAdd(false)) return;
-    editingTaskId = null;
 
     const period =
       state.periods.find((item) => item.id === periodId) ??
@@ -7179,70 +7151,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     return true;
   }
 
-  function openTaskEditor(taskId) {
-    if (inlineAddState && !commitInlineAdd(false)) return;
-    const task = state.tasks.find((item) => item.id === taskId);
-    if (!task) return;
-    editingTaskId = taskId;
-    render();
-    requestAnimationFrame(() => {
-      const input = elements.timeline.querySelector(`[data-task-edit-time="${taskId}"]`);
-      input?.focus();
-    });
-  }
-
-  function updateTaskFromEditRow(row) {
-    const task = state.tasks.find((item) => item.id === row?.dataset.taskEditRow);
-    if (!task) return;
-    const timeInput = row.querySelector("[data-task-edit-time]");
-    const endTimeInput = row.querySelector("[data-task-edit-end-time]");
-    const nameInput = row.querySelector("[data-task-edit-name]");
-    const time = normalizeTimeInput(timeInput?.value);
-    const endTime = normalizeTimeInput(endTimeInput?.value);
-    const name = String(nameInput?.value || "").trim();
-
-    if (time === "") {
-      task.time = "";
-      task.endTime = "";
-      task.durationMinutes = null;
-      task.timeCleared = true;
-    } else if (isValidTime(time)) {
-      task.time = time;
-      task.timeCleared = false;
-      const matchedPeriod = findPeriodForTime(time);
-      if (matchedPeriod) task.periodId = matchedPeriod.id;
-      if (!endTime) {
-        task.endTime = "";
-        task.durationMinutes = null;
-      } else if (isValidTime(endTime)) {
-        task.endTime = endTime;
-        task.durationMinutes = durationMinutes(task.time, endTime);
-      }
-    }
-    if (name) {
-      const cleanName = stripTaskTimeRange(name).slice(0, 80);
-      task.name = isValidTime(task.time) && isValidTime(task.endTime)
-        ? `${task.time}-${task.endTime} ${cleanName}`
-        : cleanName;
-    }
-    task.updatedAt = Date.now();
-    normalizePeriodOrder(task.periodId, task.id);
-    saveState();
-  }
-
-  function closeTaskEditor(row) {
-    if (!editingTaskId) return;
-    const nameInput = row?.querySelector("[data-task-edit-name]");
-    if (!String(nameInput?.value || "").trim()) {
-      deleteTask(editingTaskId);
-      return;
-    }
-    updateTaskFromEditRow(row);
-    editingTaskId = null;
-    saveState();
-    render();
-  }
-
   function toggleTask(taskId) {
     const task = state.tasks.find((item) => item.id === taskId);
     if (!task) return;
@@ -7266,7 +7174,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   function deleteTask(taskId) {
     state.tasks = state.tasks.filter((task) => task.id !== taskId);
     state.deletedTasks[taskId] = Date.now();
-    editingTaskId = null;
     saveState();
     render();
   }
@@ -7410,7 +7317,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     ghost.removeAttribute("data-task-id");
     ghost.querySelectorAll("button").forEach((button) => {
       button.tabIndex = -1;
-      button.removeAttribute("data-edit-task");
       button.removeAttribute("data-toggle-task");
     });
     ghost.style.top = `${rect.top}px`;
@@ -7658,6 +7564,16 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   }
 
   elements.timeline.addEventListener("pointerdown", (event) => {
+    // v103 删除按钮在 pointerdown 就执行：先 blur 可能重渲染换掉节点，
+    // 等 click 时目标已没了（草稿条尤其如此），会点不中。
+    const deleteButton = event.target.closest("[data-delete-task]");
+    if (deleteButton) {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressClickUntil = Date.now() + 320;
+      deleteTask(deleteButton.dataset.deleteTask);
+      return;
+    }
     if (event.button !== 0) return;
     if (event.pointerType === "touch") return;
     if (
@@ -7761,7 +7677,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       }
       if (event.touches.length !== 1) return;
       const touch = event.touches[0];
-      if (event.target.closest(".task-checkbox")) return;
+      if (event.target.closest(".task-checkbox, [data-delete-task]")) return;
       // v100 任务条滑动调序（bu：编辑完滑动调序修好）：此前 beginTouchDrag
       // 从未被调用，手机上滑任务条只会拉伸/滚动、调不了序。任务条本体
       // （非左侧轴列、非编辑行、非拉伸把手）触摸即备拖，滑过阈值激活；
@@ -7877,6 +7793,12 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     }
     if (event.target.closest("input")) return;
 
+    const deleteButton = event.target.closest("[data-delete-task]");
+    if (deleteButton) {
+      deleteTask(deleteButton.dataset.deleteTask);
+      return;
+    }
+
     const toggleButton = event.target.closest("[data-toggle-task]");
     if (toggleButton) {
       toggleTask(toggleButton.dataset.toggleTask);
@@ -7886,12 +7808,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     const taskText = event.target.closest("[data-task-text]");
     if (taskText) {
       taskText.focus();
-      return;
-    }
-
-    const editTaskButton = event.target.closest("[data-edit-task]");
-    if (editTaskButton) {
-      openTaskEditor(editTaskButton.dataset.editTask);
       return;
     }
 
@@ -7916,20 +7832,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     }
     if (target.matches("[data-inline-add-name]") && inlineAddState) {
       inlineAddState.name = target.value;
-    }
-    if (target.matches("[data-task-edit-time], [data-task-edit-end-time]")) {
-      const row = target.closest("[data-task-edit-row]");
-      const startValue = normalizeTimeInput(
-        row?.querySelector("[data-task-edit-time]")?.value,
-      );
-      const endValue = normalizeTimeInput(
-        row?.querySelector("[data-task-edit-end-time]")?.value,
-      );
-      if (row) updateTaskFromEditRow(row);
-    }
-    if (target.matches("[data-task-edit-name]")) {
-      const row = target.closest("[data-task-edit-row]");
-      if (row) updateTaskFromEditRow(row);
     }
     if (target.matches("[data-task-text]")) {
       const task = state.tasks.find(
@@ -7966,12 +7868,24 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 
   elements.timeline.addEventListener("keydown", (event) => {
     const target = event.target;
-    if (event.key !== "Enter") return;
-    if (target.matches(".task-name[data-edit-task]")) {
-      event.preventDefault();
-      openTaskEditor(target.dataset.editTask);
-      return;
+    // v103 任务文字自由编辑：回车=完成编辑（不换行）；文字已空再按
+    // 退格/删除键=删掉整条任务条。
+    if (target.matches("[data-task-text]")) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        target.blur();
+        return;
+      }
+      if (
+        (event.key === "Backspace" || event.key === "Delete") &&
+        !String(target.textContent || "").trim()
+      ) {
+        event.preventDefault();
+        deleteTask(target.dataset.taskText);
+        return;
+      }
     }
+    if (event.key !== "Enter") return;
     if (target.matches("[data-task-draft-name]")) {
       event.preventDefault();
       target.blur();
@@ -7984,11 +7898,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         keepInlineAddOpenUntil = Date.now() + 120;
         openInlineAdd(periodId, true);
       }
-      return;
-    }
-    if (target.matches("[data-task-edit-time], [data-task-edit-name]")) {
-      event.preventDefault();
-      target.blur();
       return;
     }
     if (
@@ -8009,14 +7918,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       )
     ) {
       updatePeriodField(target);
-    }
-    if (target.matches("[data-task-edit-time], [data-task-edit-name]")) {
-      const row = target.closest("[data-task-edit-row]");
-      updateTaskFromEditRow(row);
-    }
-    if (target.matches("[data-task-edit-end-time]")) {
-      const row = target.closest("[data-task-edit-row]");
-      updateTaskFromEditRow(row);
     }
   });
 
@@ -8045,19 +7946,6 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       });
     }
 
-    if (
-      event.target.matches(
-        "[data-task-edit-time], [data-task-edit-end-time], [data-task-edit-name]",
-      ) &&
-      editingTaskId
-    ) {
-      const row = event.target.closest("[data-task-edit-row]");
-      requestAnimationFrame(() => {
-        if (!document.activeElement?.closest("[data-task-edit-row]")) {
-          closeTaskEditor(row);
-        }
-      });
-    }
     if (event.target.matches("[data-task-text]")) {
       const taskId = event.target.dataset.taskText;
       requestAnimationFrame(() => {
@@ -8073,10 +7961,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         };
         const task = state.tasks.find((item) => item.id === taskId);
         if (task && !task.name.trim()) {
-          state.tasks = state.tasks.filter((item) => item.id !== taskId);
+          // 清空文字离开 = 删除整条（带墓碑，刷新/同步不复活）
           if (draftTaskId === taskId) draftTaskId = null;
-          saveState();
-          render();
+          deleteTask(taskId);
           restoreFocus();
           return;
         }
@@ -8097,8 +7984,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       date.setDate(date.getDate() + Number(button.dataset.homeDateShift));
       currentDateKey = getLocalDateKey(date);
       inlineAddState = null;
-      editingTaskId = null;
-      render();
+        render();
     });
   });
 
@@ -8227,8 +8113,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       if (currentDateKey === todayKey) currentDateKey = nextTodayKey;
       todayKey = nextTodayKey;
       inlineAddState = null;
-      editingTaskId = null;
-      render();
+        render();
       return;
     }
     updateDateHeading();
