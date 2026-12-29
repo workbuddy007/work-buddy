@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v101" />
+    <meta name="app-version" content="v102" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6300,6 +6300,19 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   background:var(--card-bg);border:2px solid #86d18a;
   box-shadow:0 18px 38px rgba(57,124,97,.28)}
 
+/* v102 bu 2026-12-29 手机真机: 计划/复盘卡长按调序没反应
+   根源: 长按 2 秒太长 + 卡身 touch-action:pan-y, 手指一动浏览器先把
+   手势当页面滚动抢走 (touchcancel), 武装后改 touch-action 已来不及
+   (touch-action 在触摸开始时就定死)。现标题热区 touch-action:none
+   从按下就不让浏览器抢, 按住标题 180ms/卡身 500ms 武装拖拽;
+   卡身其余区域仍 pan-y 可正常滑页。 */
+.plan-card-header,.review-card h2,.review-card .review-question{
+  pointer-events:auto;touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.plan-card,.review-card{touch-action:pan-y}
+/* v102 轴列空白刻度区拉伸不被滚动抢: 刻度/圆点 touch-action none,
+   任务条本体仍只调序不拉伸 (app-inline 手势解耦) */
+.timeline-hour-tick,.timeline-hour-tick__label,.period-dot,.period-dot *{touch-action:none;-webkit-touch-callout:none}
+
 </style>
   </head>
   <body>
@@ -6466,9 +6479,14 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     updateTimelineLine();
   }
   function isAxisSwipeStart(clientX, target) {
+    // v102 手势解耦（bu：任务条可滑动调序、禁止随时间轴拉伸）：
+    // 落在任务条本体上永远是调序，绝不触发整轴拉伸——旧逻辑只看
+    // x<=72 轴列，任务条左段也被当轴列滑动拉伸。整轴拉伸只认
+    // 空白刻度区：刻度字/时段圆点，或轴列内非任务条的空白处。
+    if (target?.closest?.(".task-row")) return false;
     if (target?.closest?.(".timeline-hour-tick, .period-dot")) return true;
     const rect = elements.timeline.getBoundingClientRect();
-    return clientX - rect.left <= 72; // 左侧轴列（刻度/圆点）上滑动才拉伸，其余位置正常滚动/拖任务
+    return clientX - rect.left <= 72;
   }
 
   function createId(prefix) {
@@ -6708,7 +6726,13 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   }
 
   function drawTimelineLine() {
-      elements.timeline.querySelectorAll(".timeline-hour-tick").forEach((tick) => tick.remove());
+      // v102 轴列滑动/双指缩放中不重绘刻度：手指正按在刻度元素上，
+      // 把它删掉重建会让浏览器取消整个手势（滑一下就断、松手不保存）。
+      // 滑动中只更新轴线高度，松手后 touchend 再完整重绘。
+      const axisGesture = touchTimeSwipe || timelinePinch || timeSwipe;
+      if (!axisGesture) {
+        elements.timeline.querySelectorAll(".timeline-hour-tick").forEach((tick) => tick.remove());
+      }
       const nodes = [
         ...elements.timeline.querySelectorAll(
           ".period-row .period-dot, .task-row .task-dot, .inline-add-row .task-dot",
@@ -6734,7 +6758,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       );
       elements.timeline.style.setProperty("--axis-top", `${top}px`);
       elements.timeline.style.setProperty("--axis-height", `${Math.max(0, bottom - top)}px`);
-      renderTimelineHourTicks(timelineRect, periodSections, bottom);
+      if (!axisGesture) renderTimelineHourTicks(timelineRect, periodSections, bottom);
   }
 
   function updateTimelineFillHeight() {
@@ -7637,8 +7661,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     if (event.button !== 0) return;
     if (event.pointerType === "touch") return;
     if (
+      isAxisSwipeStart(event.clientX, event.target) &&
       !event.target.closest(
-        ".task-row, input, textarea, select, button, label, a, [contenteditable='true']",
+        "input, textarea, select, button, label, a, [contenteditable='true']",
       )
     ) {
       timeSwipe = {
@@ -7721,6 +7746,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     "touchstart",
     (event) => {
       if (event.touches.length === 2) {
+        // v102 双指缩放只在空白刻度区：任一指落在任务条上不缩放
+        // （任务条上只调序），也不取消正在进行的任务拖拽。
+        if (event.target.closest?.(".task-row") || touchDragState) return;
         const first = event.touches[0];
         const second = event.touches[1];
         timelinePinch = {
@@ -7743,8 +7771,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         row &&
         elements.timeline.contains(row) &&
         !row.classList.contains("is-editing") &&
-        !event.target.closest(".task-stretch-handle") &&
-        !isAxisSwipeStart(touch.clientX, event.target)
+        !event.target.closest(".task-stretch-handle")
       ) {
         beginTouchDrag(row, touch);
         return;
@@ -7832,12 +7859,14 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     }
     finishTouchDrag(false);
     touchTimeSwipe = null;
+    updateTimelineLine();
   });
 
   elements.timeline.addEventListener("touchcancel", () => {
     timelinePinch = null;
     finishTouchDrag(true);
     touchTimeSwipe = null;
+    updateTimelineLine();
   });
 
   elements.timeline.addEventListener("click", (event) => {
@@ -8212,8 +8241,11 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     <script>/* card-sort.js */
 /* v96 计划/复盘卡片调序共享模块（bu 2026-12-29：计划完全对齐复盘）
    以复盘页原实现为基准抽出，两页共用同一套逻辑，避免改一处漏一处：
-   - 鼠标 pointer 直接拖；触屏长按 2000ms 武装（is-card-armed），
-     武装前位移 >7px 取消（= 页面滚动），武装后位移 >=7px 开始拖。
+   - 鼠标 pointer 直接拖；触屏长按 500ms 武装（标题热区 180ms，
+     v102 bu 手机实测 2 秒太长没反应），武装前位移 >24px 取消
+     （= 页面滚动，手指抖动不误取消），武装后位移 >=4px 开始拖。
+     标题热区 touch-action:none（theme.css v102），浏览器不抢滚动；
+     卡身 pan-y 仍可滑页，长按武装后 touchmove preventDefault 锁滚动。
    - FLIP 让位动画 transform .18s ease；ghost 合成层跟手，
      placeholder 占位；touch-action/user-select 由 theme.css v96 段统一。
    - 拖拽结束立即回调 onOrder(顺序数组) 写 localStorage，再 onFinish 重渲染；
@@ -8223,8 +8255,10 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 (() => {
   "use strict";
 
-  const LONG_PRESS_MS = 2000;
-  const MOVE_THRESHOLD_PX = 7;
+  const LONG_PRESS_MS = 500;
+  const HANDLE_PRESS_MS = 180;
+  const CANCEL_THRESHOLD_PX = 24;
+  const MOVE_THRESHOLD_PX = 4;
   // v101 手机长按没反应: 武装前手指自然漂移很容易超过 7px 被静默取消,
   // 放宽到 16px (真滑动滚页位移远大于此); 武装瞬间震动+描边给反馈,
   // 并以武装时手指位置为拖拽起点。
@@ -8239,6 +8273,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       cardSelector,
       keyOf,
       canStart,
+      handleSelector,
       onOrder,
       onFinish,
     } = options;
@@ -8378,6 +8413,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         ghost: null,
         placeholder: null,
       };
+      const onHandle = handleSelector && event.target.closest(handleSelector);
       touchDrag.timer = setTimeout(() => {
         if (touchDrag) {
           touchDrag.armed = true;
@@ -8385,21 +8421,22 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
           card.classList.add("is-card-armed");
           if (navigator.vibrate) navigator.vibrate(15);
         }
-      }, LONG_PRESS_MS);
+      }, onHandle ? HANDLE_PRESS_MS : LONG_PRESS_MS);
     }, { passive: true });
     workspace.addEventListener("touchmove", (event) => {
       if (!touchDrag || event.touches.length !== 1) return;
       const touch = event.touches[0];
       touchDrag.lastY = touch.clientY;
       if (!touchDrag.armed) {
-        if (Math.abs(touch.clientY - touchDrag.startY) > 16) {
+        if (Math.abs(touch.clientY - touchDrag.startY) > CANCEL_THRESHOLD_PX) {
           clearTimeout(touchDrag.timer);
           touchDrag = null;
         }
         return;
       }
-      if (!touchDrag.active && Math.abs(touch.clientY - touchDrag.startY) < MOVE_THRESHOLD_PX) return;
+      // 武装后立刻锁滚动（哪怕还没过起拖阈值），不让页面把手势抢走
       event.preventDefault();
+      if (!touchDrag.active && Math.abs(touch.clientY - touchDrag.startY) < MOVE_THRESHOLD_PX) return;
       update(touchDrag, touch.clientY);
     }, { passive: false });
     const finishTouch = () => {
@@ -9443,6 +9480,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     containerSelector: ".plan-cards",
     cardSelector: ".plan-card",
     keyOf: (card) => card.dataset.planCard,
+    handleSelector: ".plan-card-header",
     canStart: (target) => !target.closest(
       "input, textarea, [contenteditable='true'], .plan-item, .calendar-view",
     ),
@@ -11299,6 +11337,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     containerSelector: ".review-cards",
     cardSelector: ".review-card",
     keyOf: (card) => card.dataset.reviewCard,
+    handleSelector: "h2, .review-question",
     canStart: (target) => {
       const ta = target.closest("textarea");
       return !(ta && !ta.readOnly) && !target.closest("input, [contenteditable='true']");
@@ -13982,6 +14021,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       "回答语气可爱、活泼、温柔，偶尔俏皮，不说教；日常聊天一般一到四句话，不写长篇解释，处理工作台操作时只说明结果和关键数据。",
       `用户手机当前真实日期时间：${realNowText()}。问现在几点/今天几号/星期几必须按这个回答，绝不猜测。`,
       "模块范围：首页时间轴任务、计划、四象限日记、复盘、记账和储蓄。",
+      "你是这个网页工作台里的小助手，不是手机系统助手：不要编造不存在的系统设置或排查步骤（如关闭再打开 App、检查手机系统限制滚动的设置），拿不准就如实说不知道、问清用户想做什么，正常聊天回复，不要用「没接上」敷衍。",
+      "对话历史就是上下文：用户回「嗯/好/可以/行」是同意你上一句的提议或问题，接着把那件事做完或答完，不要当成新话题，更不要说没听懂。",
     ].join("\n");
   }
 
@@ -14020,11 +14061,20 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     return "";
   }
 
-  async function quickLocalAnswer(question, tools) {
-    return (
-      (await localIntentAnswer(question, tools)) ||
-      "我在呢，这句我刚才没接上，你换个说法再跟我说一次。"
-    );
+  async function quickLocalAnswer(question, tools, history) {
+    const local = await localIntentAnswer(question, tools);
+    if (local) return local;
+    // v102 简短确认词承接上一句（bu 截图「嗯」被答没接上）
+    if (/^(嗯+|好|好的|可以|行|对|是的|ok|OK)[呀啊！!。.\s]*$/.test(String(question || "").trim())) {
+      const lastAssistant = [...(history || [])].reverse().find((m) => m.role === "assistant")?.text || "";
+      if (/查|状态|工作台|看看|汇总/.test(lastAssistant)) {
+        const result = await tools.execute("workspace_query", JSON.stringify({ module: "overview" }));
+        const tasks = result?.data?.home?.tasks || [];
+        return `好，我查了：今天有 ${tasks.length} 项任务，已完成 ${result?.data?.home?.completed || 0} 项；计划 ${result?.data?.plan?.items?.length || 0} 项；本月支出 ${result?.data?.ledger?.expense || 0} 元、收入 ${result?.data?.ledger?.income || 0} 元。`;
+      }
+      return "好，就按刚才说的来。你把具体要我做的事补一句，我马上办。";
+    }
+    return "我在呢。你是想让我接着刚才说的做，还是有新的事？告诉我具体一点我就办。";
   }
 
   async function aiAnswer(question, history, pending) {
@@ -14074,7 +14124,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         stream: false,
       });
     } catch (error) {
-      return quickLocalAnswer(question, tools);
+      return quickLocalAnswer(question, tools, history);
     }
     const assistant = result?.choices?.[0]?.message;
     if (!assistant) throw new Error("AI 没有返回可用的回复");
@@ -14207,6 +14257,28 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     renderMessages();
   }
 
+  // v102 对话历史桥（bu 截图：发芽问「查一下状态？」回「嗯」却答没接上）：
+  // 豆包路径在 assistant-input.js，它的气泡此前不进 messages 历史，
+  // 下一轮模型根本看不到上一句。现两条路径共用同一份历史：
+  // push 只存不渲染（气泡已在 DOM 里），history 取最近 6 轮给模型。
+  window.SproutChat = {
+    push(role, text) {
+      const cleanText = String(text || "").trim();
+      if (!cleanText) return;
+      const last = messages[messages.length - 1];
+      if (last && last.role === role && last.text === cleanText) return;
+      messages.push({ role, text: cleanText });
+      messages = messages.slice(-30);
+      saveMessages();
+    },
+    history(rounds = 6) {
+      return messages
+        .filter((m) => (m.role === "user" || m.role === "assistant") && String(m.text || "").trim())
+        .slice(-rounds * 2)
+        .map((m) => ({ role: m.role, text: String(m.text).slice(0, 1000) }));
+    },
+  };
+
   // v99 自动滚底：同步滚不够，布局/键盘动画后补滚，最新气泡不被输入框挡
   function scrollMessagesToBottom(list) {
     const target = list || panel?.querySelector(".sprout-messages");
@@ -14219,7 +14291,11 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   function renderMessages() {
     const list = panel?.querySelector(".sprout-messages");
     if (!list) return;
-    const keep = [...list.querySelectorAll("[data-keep]")]; // v82 保留记账回执气泡
+    // v102 已进历史的气泡不再靠 data-keep 重复保留（防同一句出现两次）
+    const keep = [...list.querySelectorAll("[data-keep]")].filter((node) => {
+      const text = node.textContent.replace(/撤销\s*$/, "").trim();
+      return !messages.some((m) => text && (m.text === text || text.startsWith(m.text)));
+    });
     list.innerHTML = messages
       .map(
         (message) => `
@@ -15398,6 +15474,36 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     requestAnimationFrame(() => { go(); requestAnimationFrame(go); });
     [60, 180, 400].forEach((ms) => setTimeout(go, ms));
   }
+  // v102 对话历史共用（bu 截图：问「查状态？」回「嗯」答没接上）：
+  // 豆包路径的气泡此前不进发芽历史，下一轮看不到上一句。现每句
+  // 最终气泡都写入 SproutChat 历史，调用豆包时带最近 6 轮。
+  function dialogHistory() {
+    if (window.SproutChat?.history) return window.SproutChat.history(6);
+    try {
+      const saved = JSON.parse(localStorage.getItem("slow-growth-sprout-chat-v1") || "[]");
+      return (Array.isArray(saved) ? saved : []).slice(-12)
+        .filter((m) => m?.role && m?.text).map((m) => ({ role: m.role, text: String(m.text).slice(0, 1000) }));
+    } catch { return []; }
+  }
+  function pushDialog(role, text) {
+    const cleanText = clean(String(text || "").replace(/撤销\s*$/, ""));
+    if (cleanText) window.SproutChat?.push(role, cleanText);
+  }
+  function isAffirmation(text) {
+    return /^(嗯+|好|好的|可以|行|对|是的|ok)[呀啊！!。.\s]*$/i.test(clean(text));
+  }
+  async function affirmationAnswer() {
+    const lastAssistant = [...dialogHistory()].reverse()
+      .find((m) => m.role === "assistant" && !isAffirmation(m.text))?.text || "";
+    if (/查|状态|工作台|看看|汇总/.test(lastAssistant)) {
+      try {
+        const result = await window.SlowGrowthWorkspaceTools?.execute("workspace_query", { module: "overview" });
+        const tasks = result?.data?.home?.tasks || [];
+        return `好，我查了：今天有 ${tasks.length} 项任务，已完成 ${result?.data?.home?.completed || 0} 项；计划 ${result?.data?.plan?.items?.length || 0} 项；本月支出 ${result?.data?.ledger?.expense || 0} 元、收入 ${result?.data?.ledger?.income || 0} 元。`;
+      } catch { /* 落到下面 */ }
+    }
+    return "好，就按刚才说的来。你把具体要我做的事补一句，我马上办。";
+  }
   function appendBubble(list, role, html) {
     const div = document.createElement("div");
     div.dataset.keep = "1"; // v82: 不被发芽 renderMessages 刷新冲掉
@@ -15405,7 +15511,14 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     div.innerHTML = html;
     list.append(div);
     scrollToBottom(list);
+    const text = div.textContent.trim();
+    if (text && !/^(记一下|想一下)…$/.test(text)) pushDialog(role, text);
     return div;
+  }
+  function finalizeBubble(bubble, list, text, html) {
+    bubble.innerHTML = html || `<p>${esc(text)}</p>`;
+    pushDialog("assistant", text);
+    scrollToBottom(list);
   }
 
   // v93 撤销只认两种：点回执的「撤销」按钮，或单独发送「撤销」。
@@ -15491,10 +15604,10 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       const { result, undo, before } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
       rememberOp(item, result, before);
-      bubble.innerHTML = `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`;
+      finalizeBubble(bubble, list, receiptText(item), `<p>${esc(receiptText(item))} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`);
       bindUndo(bubble, list, undo);
     } catch (error) {
-      bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
+      finalizeBubble(bubble, list, `没记上：${error.message || "保存失败"}。可以再发一次。`);
     }
     scrollToBottom(list);
   }
@@ -15551,7 +15664,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     };
   }
   function aiSystemPrompt() {
-    return `你是「慢慢成长」App 的助手发芽。用户消息是 JSON：{"context":{now,weekday,page,last_action,tasks},"text":"用户原话"}。
+    return `你是「慢慢成长」App 的助手发芽。前面几轮是你们的对话历史，最后一句用户消息是 JSON：{"context":{now,weekday,page,last_action,tasks},"text":"用户原话"}。
+结合对话历史理解指代：用户回「嗯/好/可以/行」是同意你上一句的提议或问题（如你问「我帮你查一下最近的工作台状态？」他回「嗯」），要接着把那件事做完——查状态就用 context.tasks 和已知数据在 reply 里如实汇总，绝不能回「没接上/没听懂」。
+你是这个网页工作台里的小助手，不是手机系统助手：不要编造不存在的系统设置或排查步骤（如关闭再打开 App、检查手机系统限制滚动的设置）；拿不准就走 chat 如实说不知道、问清想做什么，正常聊天，不要死板报错兜底。
 context.now 是用户手机当前真实日期时间（含秒），问现在几点/今天几号/星期几必须按 context.now 回答，绝不猜测或编造。用 context 理解口语指代：「刚才那条/上一条」指 last_action（30分钟内最近一次操作，recordId 是它的记录 id）；「明天下午/后天」按 now 推算日期时间；完成任务时从 tasks 里找对应 id。
 只返回一个 JSON 对象，不要 markdown、不要代码块、不要解释：
 {"action":"chat|add_timeline|update_timeline|complete_timeline|add_diary|add_review|add_ledger|undo","reply":"一句简短中文","data":{}}
@@ -15725,6 +15840,11 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
       ...arkExtra(s),
       messages: [
         { role: "system", content: aiSystemPrompt() },
+        // v102 带最近 6 轮对话历史（当前这句已入历史，去掉末尾重复）
+        ...dialogHistory()
+          .filter((m, i, arr) => !(i === arr.length - 1 && m.role === "user" && m.text === text))
+          .slice(-12)
+          .map((m) => ({ role: m.role, content: m.text })),
         { role: "user", content: JSON.stringify({ context: aiContext(), text }) },
       ],
     });
@@ -15763,13 +15883,17 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
         // v87：本地命中类目但没金额时，给出明确类目提示，避免误以为「认不出」
         const hit = CATEGORY_KEYWORDS.find(([, re]) => re.test(originalText));
         if (hit) {
-          bubble.innerHTML = `<p>${esc(fallbackNote)} 听起来是「${esc(hit[0])}」，告诉我金额我就记上。</p>`;
+          finalizeBubble(bubble, list, `${fallbackNote} 听起来是「${hit[0]}」，告诉我金额我就记上。`);
           scrollToBottom(list);
           return;
         }
         // v99 普通提问直接走聊天回复，不再交回原对话报「这条没处理成功」
+        if (isAffirmation(originalText)) {
+          finalizeBubble(bubble, list, await affirmationAnswer());
+          return;
+        }
         if (isQuestion(originalText) || localTimeAnswer(originalText)) {
-          bubble.innerHTML = `<p>${esc(localTimeAnswer(originalText) || "我在呢，这句我刚才没接上，你换个说法再问我一次。")}</p>`;
+          finalizeBubble(bubble, list, localTimeAnswer(originalText) || "我在呢。你是想让我接着刚才说的做，还是有新的事？告诉我具体一点我就办。");
           scrollToBottom(list);
           return;
         }
@@ -15785,13 +15909,13 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
     }
     if (item.action === "undo") {
       if (lastUndo) { bubble.remove(); runUndo(lastUndo); }
-      else if (freshLastAction()) { try { await rollbackLastAction(); bubble.innerHTML = `<p>已撤销。</p>`; } catch (e) { bubble.innerHTML = `<p>没撤销掉：${esc(e.message || "撤销失败")}。</p>`; } }
-      else bubble.innerHTML = `<p>没有可撤销的。</p>`;
+      else if (freshLastAction()) { try { await rollbackLastAction(); finalizeBubble(bubble, list, "已撤销。"); } catch (e) { finalizeBubble(bubble, list, `没撤销掉：${e.message || "撤销失败"}。`); } }
+      else finalizeBubble(bubble, list, "没有可撤销的。");
       scrollToBottom(list);
       return;
     }
     if (item.chat) {
-      bubble.innerHTML = `<p>${esc(item.chat)}${fallbackNote ? ` ${esc(fallbackNote)}` : ""}</p>`;
+      finalizeBubble(bubble, list, `${item.chat}${fallbackNote ? ` ${fallbackNote}` : ""}`);
       scrollToBottom(list);
       return;
     }
@@ -15799,10 +15923,10 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
       const { result, undo, before } = await commit(item);
       if (!result?.ok && !result?.verified) throw new Error(result?.error || "保存失败");
       rememberOp(item, result, before);
-      bubble.innerHTML = `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`;
+      finalizeBubble(bubble, list, `${receiptText(item)}${fallbackNote ? ` ${fallbackNote}` : ""}`, `<p>${esc(receiptText(item))}${fallbackNote ? ` ${esc(fallbackNote)}` : ""} <button type="button" class="assistant-undo" tabindex="-1">撤销</button></p>`);
       bindUndo(bubble, list, undo);
     } catch (error) {
-      bubble.innerHTML = `<p>没记上：${esc(error.message || "保存失败")}。可以再发一次。</p>`;
+      finalizeBubble(bubble, list, `没记上：${error.message || "保存失败"}。可以再发一次。`);
     }
     scrollToBottom(list);
   }
@@ -15960,6 +16084,18 @@ context.now 是用户手机当前真实日期时间（含秒），问现在几�
         event.preventDefault();
         event.stopPropagation();
         input.value = "";
+        return;
+      }
+    }
+    // v102 无 Key 时「嗯/好/可以」也承接上一句，不交回原对话答没接上
+    if (panel && isAffirmation(text)) {
+      const list = panel.querySelector(".sprout-messages");
+      if (list) {
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = "";
+        appendBubble(list, "user", `<p>${esc(text)}</p>`);
+        affirmationAnswer().then((answer) => appendBubble(list, "assistant", `<p>${esc(answer)}</p>`));
         return;
       }
     }
