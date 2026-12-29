@@ -6285,6 +6285,20 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   box-shadow:0 10px 28px rgba(57,124,97,.25)!important}
 .plan-card,.review-card,.plan-item{-webkit-touch-callout:none}
 .review-card textarea[readonly]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+/* v101 丝滑跟手: ghost 合成层 1:1 跟手不加 transition (加了会拖尾),
+   占位实心浅绿虚线实时跟落点, 其他条 FLIP 让位 */
+.task-drag-ghost,.plan-item.plan-drag-ghost,.card-sort-ghost{will-change:transform;transition:none}
+.task-row.is-drag-origin-live,.plan-item.is-drag-origin-live{display:none}
+.task-sort-placeholder{
+  margin:3px 0;background:var(--card-bg);border:2px dashed #86d18a;
+  border-radius:14px;box-sizing:border-box}
+.plan-item-placeholder{
+  background:var(--card-bg);border:2px dashed #86d18a;
+  border-radius:9px;box-sizing:border-box}
+.plan-item.plan-drag-ghost{
+  position:fixed;z-index:2000;margin:0;opacity:1;pointer-events:none;
+  background:var(--card-bg);border:2px solid #86d18a;
+  box-shadow:0 18px 38px rgba(57,124,97,.28)}
 
 </style>
   </head>
@@ -7444,6 +7458,59 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     scrollFrame = requestAnimationFrame(runAutoScroll);
   }
 
+  // v101 灵活丝滑跟手: 拖任务时占位框实时跟到落点, 其他任务 FLIP
+  // 平滑让位 (此前只有 ghost 跟手, 其他条纹丝不动, 松手才跳位)。
+  function createTaskPlaceholder(drag) {
+    const rect = drag.row.getBoundingClientRect();
+    const ph = document.createElement("div");
+    ph.className = "task-sort-placeholder";
+    ph.style.height = `${rect.height}px`;
+    drag.row.after(ph);
+    drag.row.classList.add("is-drag-origin-live");
+    drag.placeholder = ph;
+  }
+  function moveTaskPlaceholder(drag, clientY) {
+    if (!drag.placeholder) return;
+    const target = getDropTarget(clientY);
+    if (!target) return;
+    drag.dropTarget = target;
+    const section = elements.timeline.querySelector(
+      `.timeline-period[data-period-id="${target.periodId}"]`,
+    );
+    const list = section?.querySelector(".period-tasks");
+    if (!list) return;
+    const others = [...list.querySelectorAll(".task-row")].filter(
+      (row) => row.dataset.taskId !== drag.taskId,
+    );
+    const next = others[target.index] || list.querySelector(".period-add-space");
+    if (drag.placeholder.parentElement === list &&
+        drag.placeholder.nextElementSibling === next) return;
+    const rows = [...elements.timeline.querySelectorAll(".task-row")].filter(
+      (row) => row.dataset.taskId !== drag.taskId,
+    );
+    const tops = new Map(rows.map((n) => [n, n.getBoundingClientRect().top]));
+    list.insertBefore(drag.placeholder, next);
+    rows.forEach((n) => {
+      const dy = tops.get(n) - n.getBoundingClientRect().top;
+      if (!dy) return;
+      n.style.transition = "none";
+      n.style.transform = `translate3d(0,${dy}px,0)`;
+      requestAnimationFrame(() => {
+        n.style.transition = "transform 220ms cubic-bezier(.2,.8,.2,1)";
+        n.style.transform = "";
+        setTimeout(() => { n.style.transition = ""; }, 240);
+      });
+    });
+  }
+  function clearTaskPlaceholder(drag) {
+    drag.placeholder?.remove();
+    drag.placeholder = null;
+    drag.row.classList.remove("is-drag-origin-live");
+    elements.timeline.querySelectorAll(".task-row").forEach((n) => {
+      n.style.transform = ""; n.style.transition = "";
+    });
+  }
+
   function beginDrag(row, event) {
     dragState = {
       taskId: row.dataset.taskId,
@@ -7484,7 +7551,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     touchDragState.active = true;
     touchDragState.row.classList.add("is-drag-origin");
     touchDragState.ghost = createDragGhost(touchDragState.row).ghost;
-    touchDragState.ghost.style.transform = `translateY(${touchDragState.lastY - touchDragState.startY}px)`;
+    createTaskPlaceholder(touchDragState);
+    touchDragState.ghost.style.transform = `translate3d(0,${touchDragState.lastY - touchDragState.startY}px,0) scale(1.01)`;
     // 编辑完直接滑动：收起键盘/结束文字编辑（focusout 保存），不挡调序
     if (document.activeElement?.closest?.(".task-row")) document.activeElement.blur();
     if (navigator.vibrate) navigator.vibrate(8);
@@ -7497,6 +7565,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     touchDragState = null;
     finished.ghost?.remove();
     finished.row.classList.remove("is-drag-origin");
+    if (finished.active) clearTaskPlaceholder(finished);
     if (!finished.active) return;
     suppressClickUntil = Date.now() + 320;
     if (finalDropTarget) {
@@ -7506,6 +7575,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         finalDropTarget.index,
         finalDropTarget.time,
       );
+    } else {
+      render();
     }
   }
 
@@ -7519,7 +7590,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     }
     dragState.row.classList.add("is-drag-origin");
     dragState.ghost = createDragGhost(dragState.row).ghost;
-    dragState.ghost.style.transform = `translateY(${dragState.lastY - dragState.startY}px)`;
+    createTaskPlaceholder(dragState);
+    dragState.ghost.style.transform = `translate3d(0,${dragState.lastY - dragState.startY}px,0) scale(1.01)`;
     if (navigator.vibrate) navigator.vibrate(8);
     runAutoScroll();
   }
@@ -7532,8 +7604,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   function updateDrag(clientY) {
     if (!dragState) return;
     dragState.lastY = clientY;
-    dragState.ghost.style.transform = `translateY(${clientY - dragState.startY}px)`;
-    dragState.dropTarget = getDropTarget(clientY);
+    dragState.ghost.style.transform = `translate3d(0,${clientY - dragState.startY}px,0) scale(1.01)`;
+    moveTaskPlaceholder(dragState, clientY);
     updateDragStartTime(dragState.row, dragState.dropTarget?.time);
     updateDragStartTime(dragState.ghost, dragState.dropTarget?.time);
   }
@@ -7546,6 +7618,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     cancelAutoScroll();
     finished.ghost?.remove();
     finished.row.classList.remove("is-drag-origin");
+    if (finished.active) clearTaskPlaceholder(finished);
     if (!finished.active) return;
     suppressClickUntil = Date.now() + 320;
     if (finalDropTarget) {
@@ -7555,6 +7628,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         finalDropTarget.index,
         finalDropTarget.time,
       );
+    } else {
+      render();
     }
   }
 
@@ -7723,8 +7798,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         }
         if (touchDragState?.active) {
           event.preventDefault();
-          touchDragState.ghost.style.transform = `translateY(${touch.clientY - touchDragState.startY}px)`;
-          const dropTarget = getDropTarget(touch.clientY);
+          touchDragState.ghost.style.transform = `translate3d(0,${touch.clientY - touchDragState.startY}px,0) scale(1.01)`;
+          moveTaskPlaceholder(touchDragState, touch.clientY);
+          const dropTarget = touchDragState.dropTarget || getDropTarget(touch.clientY);
           updateDragStartTime(touchDragState.row, dropTarget?.time);
           updateDragStartTime(touchDragState.ghost, dropTarget?.time);
         }
@@ -8152,7 +8228,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   // v101 手机长按没反应: 武装前手指自然漂移很容易超过 7px 被静默取消,
   // 放宽到 16px (真滑动滚页位移远大于此); 武装瞬间震动+描边给反馈,
   // 并以武装时手指位置为拖拽起点。
-  const FLIP_MS = 180;
+  const FLIP_MS = 220;
   const SUPPRESS_CLICK_MS = 320;
   const boundWorkspaces = new WeakSet();
 
@@ -8195,7 +8271,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         n.style.transition = "none";
         n.style.transform = `translateY(${dy}px)`;
         requestAnimationFrame(() => {
-          n.style.transition = `transform ${FLIP_MS}ms ease`;
+          n.style.transition = `transform ${FLIP_MS}ms cubic-bezier(.2,.8,.2,1)`;
           n.style.transform = "";
           setTimeout(() => { n.style.transition = ""; }, FLIP_MS + 20);
         });
@@ -8225,7 +8301,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     function update(drag, clientY) {
       if (!drag.active && Math.abs(clientY - drag.startY) < MOVE_THRESHOLD_PX) return;
       if (!drag.active) activate(drag);
-      drag.ghost.style.transform = `translateY(${clientY - drag.startY}px)`;
+      drag.ghost.style.transform = `translate3d(0,${clientY - drag.startY}px,0) scale(1.01)`;
       movePlaceholder(drag, clientY);
     }
 
@@ -8983,6 +9059,53 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     return ghost;
   }
 
+  // v101 计划条目丝滑跟手: 占位实时跟落点 + 其他条目 FLIP 让位
+  function createItemPlaceholder(drag) {
+    const rect = drag.row.getBoundingClientRect();
+    const ph = document.createElement("div");
+    ph.className = "plan-item-placeholder";
+    ph.style.height = `${rect.height}px`;
+    drag.row.after(ph);
+    drag.row.classList.add("is-drag-origin-live");
+    drag.placeholder = ph;
+  }
+  function moveItemPlaceholder(drag, clientY) {
+    if (!drag.placeholder) return;
+    const list = drag.row.closest(".plan-list");
+    if (!list) return;
+    const others = [...list.querySelectorAll(".plan-item")].filter(
+      (row) => row.dataset.planId !== drag.itemId,
+    );
+    const idx = others.findIndex((row) => {
+      const rect = row.getBoundingClientRect();
+      return clientY < rect.top + rect.height / 2;
+    });
+    drag.targetIndex = idx === -1 ? others.length : idx;
+    const next = others[drag.targetIndex] || null;
+    if (drag.placeholder.nextElementSibling === next) return;
+    const tops = new Map(others.map((n) => [n, n.getBoundingClientRect().top]));
+    list.insertBefore(drag.placeholder, next);
+    others.forEach((n) => {
+      const dy = tops.get(n) - n.getBoundingClientRect().top;
+      if (!dy) return;
+      n.style.transition = "none";
+      n.style.transform = `translate3d(0,${dy}px,0)`;
+      requestAnimationFrame(() => {
+        n.style.transition = "transform 220ms cubic-bezier(.2,.8,.2,1)";
+        n.style.transform = "";
+        setTimeout(() => { n.style.transition = ""; }, 240);
+      });
+    });
+  }
+  function clearItemPlaceholder(drag) {
+    drag.placeholder?.remove();
+    drag.placeholder = null;
+    drag.row.classList.remove("is-drag-origin-live");
+    drag.row.closest(".plan-list")?.querySelectorAll(".plan-item").forEach((n) => {
+      n.style.transform = ""; n.style.transition = "";
+    });
+  }
+
   function beginPlanDrag(row, event) {
     dragState = {
       row,
@@ -9006,13 +9129,15 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     }
     dragState.row.classList.add("is-drag-origin");
     dragState.ghost = createPlanGhost(dragState.row);
-    dragState.ghost.style.transform = `translateY(${dragState.lastY - dragState.startY}px)`;
+    createItemPlaceholder(dragState);
+    dragState.ghost.style.transform = `translate3d(0,${dragState.lastY - dragState.startY}px,0) scale(1.01)`;
   }
 
   function updatePlanDrag(clientY) {
     if (!dragState) return;
     dragState.lastY = clientY;
-    dragState.ghost.style.transform = `translateY(${clientY - dragState.startY}px)`;
+    dragState.ghost.style.transform = `translate3d(0,${clientY - dragState.startY}px,0) scale(1.01)`;
+    moveItemPlaceholder(dragState, clientY);
   }
 
   function finishPlanDrag() {
@@ -9021,6 +9146,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     dragState = null;
     finished.ghost?.remove();
     finished.row.classList.remove("is-drag-origin");
+    if (finished.active) clearItemPlaceholder(finished);
     if (!finished.active) return;
     suppressClickUntil = Date.now() + 320;
     const list = finished.row.closest(".plan-list");
@@ -9028,7 +9154,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     const rows = [...list.querySelectorAll(".plan-item")].filter(
       (row) => row.dataset.planId !== finished.itemId,
     );
-    const targetIndex = rows.findIndex((row) => {
+    const targetIndex = finished.targetIndex ?? rows.findIndex((row) => {
       const rect = row.getBoundingClientRect();
       return finished.lastY < rect.top + rect.height / 2;
     });
@@ -9614,9 +9740,11 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       itemTouchDragState.active = true;
       itemTouchDragState.row.classList.add("is-drag-origin");
       itemTouchDragState.ghost = createPlanGhost(itemTouchDragState.row);
+      createItemPlaceholder(itemTouchDragState);
     }
     itemTouchDragState.lastY = touch.clientY;
-    itemTouchDragState.ghost.style.transform = `translateY(${touch.clientY - itemTouchDragState.startY}px)`;
+    itemTouchDragState.ghost.style.transform = `translate3d(0,${touch.clientY - itemTouchDragState.startY}px,0) scale(1.01)`;
+    moveItemPlaceholder(itemTouchDragState, touch.clientY);
   }, { passive: false });
   const finishItemTouch = () => {
     if (!itemTouchDragState) return;
@@ -9625,11 +9753,12 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     itemTouchDragState = null;
     if (!drag.active) return;
     drag.ghost?.remove(); drag.row.classList.remove("is-drag-origin");
+    clearItemPlaceholder(drag);
     suppressClickUntil = Date.now() + 320;
     const list = drag.row.closest(".plan-list");
     if (!list) return;
     const rows = [...list.querySelectorAll(".plan-item")].filter((r) => r.dataset.planId !== drag.itemId);
-    const idx = rows.findIndex((r) => { const rect = r.getBoundingClientRect(); return drag.lastY < rect.top + rect.height / 2; });
+    const idx = drag.targetIndex ?? rows.findIndex((r) => { const rect = r.getBoundingClientRect(); return drag.lastY < rect.top + rect.height / 2; });
     reorderPlan(drag.itemId, idx === -1 ? rows.length : idx);
   };
   planWorkspace.addEventListener("touchend", finishItemTouch);
