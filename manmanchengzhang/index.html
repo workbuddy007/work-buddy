@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v96" />
+    <meta name="app-version" content="v97" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -12000,7 +12000,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   /* 时间轴 → 日记「做了什么」同步（bu 2026-12-26）：
      任务打勾完成即追加到当天日记 did 象限，不覆盖已写内容；
      取消打勾移除对应条目（bu 改过的条目识别不到就不动，他可自行编辑）。
-     用 autoTaskIds/autoTaskTexts 记录同步来源，避免重复追加。 */
+     来源标记：autoTaskIds（原任务 id，source=timeline）+ autoTaskTexts（同步行原文），避免重复追加、安全撤回。 */
 
   const TASK_KEY = "slow-growth-workspace-v2";
   const DIARY_KEY = "slow-growth-diary-workspace-v2";
@@ -12034,7 +12034,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
     };
   }
 
-  function syncCompletedTasks() {
+  function syncTimelineDoneToDiary(onlyDate) {
     const taskState = parseJson(localStorage.getItem(TASK_KEY));
     if (!taskState) return;
     const diaryState = parseJson(localStorage.getItem(DIARY_KEY)) || {
@@ -12058,6 +12058,10 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
       if (Array.isArray(entry?.autoTaskIds) && entry.autoTaskIds.length) dates.add(date);
     }
 
+    if (typeof onlyDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(onlyDate)) {
+      for (const date of [...dates]) if (date !== onlyDate) dates.delete(date);
+      dates.add(onlyDate);
+    }
     let changed = false;
 
     for (const entryDate of dates) {
@@ -12075,13 +12079,13 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
           : {};
       let didText = typeof entry.texts.did === "string" ? entry.texts.did : "";
       const completedIds = new Set(completedTasks.map((task) => task.id));
-      let entryChanged = false;
+      let entryChanged = Array.isArray(entry.autoTaskIds) && entry.autoTaskIds.length !== currentIds.size;
 
       // 取消完成 / 任务被删：移除对应同步条目（bu 改过文字的识别不到，保留）
       for (const [taskId, text] of Object.entries(texts)) {
         if (completedIds.has(taskId)) continue;
         const lines = didText.split("\n");
-        const index = lines.indexOf(text);
+        const index = lines.lastIndexOf(text); // 同步条追加在后，同名手写行在前，只删最后一条
         if (index >= 0) {
           lines.splice(index, 1);
           // 同步区空了，连同前面孤立的旧分段标志一起去掉
@@ -12110,7 +12114,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
           const oldLine = texts[task.id];
           if (oldLine && oldLine !== line) {
             const lines = didText.split("\n");
-            const index = lines.indexOf(oldLine);
+            const index = lines.lastIndexOf(oldLine);
             if (index >= 0) {
               lines[index] = line;
               didText = lines.join("\n");
@@ -12148,7 +12152,7 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
 
   function scheduleSync() {
     clearTimeout(timer);
-    timer = setTimeout(syncCompletedTasks, 60);
+    timer = setTimeout(() => syncTimelineDoneToDiary(), 60);
   }
 
   window.addEventListener("storage", (event) => {
@@ -12159,6 +12163,14 @@ html.keyboard-open.numeric-keyboard .ledger-workspace{padding-bottom:120px}
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") scheduleSync();
   });
+  // 进入日记页时幂等补齐（勾选/取消由 tasks-saved/storage 触发）
+  document.addEventListener("click", (event) => {
+    if (event.target.closest?.('[data-nav-page="diary"]')) scheduleSync();
+  });
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#diary") scheduleSync();
+  });
+  window.syncTimelineDoneToDiary = syncTimelineDoneToDiary;
   scheduleSync();
 })();
 
