@@ -5,7 +5,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="app-version" content="v104" />
+    <meta name="app-version" content="v105" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
     <meta name="theme-color" content="#e9f6d8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -6326,6 +6326,48 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 .task-row:focus-within .task-delete{display:grid}
 .task-row .task-delete:active{background:#cdeabd}
 
+/* v105 bu 2026-12-30: 日记动图上传/记账立即删除撤销/输入手势兼容。
+   保持浅绿统一；提示条非阻塞，浮在底部导航与键盘上方。 */
+.diary-file-input{
+  position:fixed;left:-9999px;top:0;width:1px;height:1px;
+  opacity:0;pointer-events:none}
+.app-toast{
+  position:fixed;left:50%;bottom:calc(92px + var(--keyboard-inset,0px));
+  transform:translate(-50%,12px);z-index:3000;
+  display:flex;align-items:center;gap:14px;
+  max-width:min(92vw,520px);padding:11px 16px;border-radius:999px;
+  background:#2e5a42;color:#f4f9ee;border:1px solid #4da35e;
+  box-shadow:0 14px 34px rgba(46,90,66,.3);
+  font-size:14px;line-height:1.4;opacity:0;pointer-events:none;
+  transition:opacity .18s ease,transform .18s ease}
+.app-toast.is-visible{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.ledger-undo-stack{
+  position:fixed;left:50%;bottom:calc(92px + var(--keyboard-inset,0px));
+  transform:translateX(-50%);z-index:3000;
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  width:min(92vw,520px);pointer-events:none}
+.ledger-undo-stack .app-toast{
+  position:static;left:auto;bottom:auto;transform:none;max-width:100%}
+.ledger-undo-toast button{
+  flex:none;min-height:36px;padding:6px 14px;border:0;border-radius:999px;
+  background:#a8dc8a;color:#2e5a42;font:inherit;font-weight:700;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.ledger-undo-toast button:active{background:#cdeabd}
+/* 输入: 光标/选区归系统, 只保证可选字、不被双击缩放打断;
+   粗指针设备字号至少 16px 防 iOS 聚焦自动放大后选区漂移。 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+textarea,[contenteditable="true"]{
+  caret-color:#2e7d4f;user-select:text;-webkit-user-select:text;
+  touch-action:manipulation}
+[contenteditable="true"]{-webkit-touch-callout:default}
+@media (pointer:coarse){
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea,[contenteditable="true"]{font-size:16px}
+}
+@media (prefers-reduced-motion:reduce){
+  .app-toast{transition:none}
+}
+
 </style>
   </head>
   <body>
@@ -7988,8 +8030,51 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     });
   });
 
+  // v105 输入光标/手势兼容：只在输入框真被键盘遮挡时滚动，
+  // 选区拖动与中文组合输入期间不抢滚动；系统选字手柄不做 Hack。
+  let editablePointerActive = false;
+  let editablePointerTimer = 0;
+  let editableComposing = false;
+  const editableSelector =
+    "input:not([type='checkbox']):not([type='radio']):not([type='file']), textarea, [contenteditable='true']";
+  const noAutoScrollSelector =
+    "[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount], .sheet-note, .calendar-modal input";
+
+  function revealEditable(target) {
+    if (
+      !target?.isConnected ||
+      document.activeElement !== target ||
+      editablePointerActive ||
+      editableComposing ||
+      target.matches(noAutoScrollSelector)
+    ) return;
+    const viewport = window.visualViewport;
+    const viewTop = viewport?.offsetTop || 0;
+    const viewBottom = viewTop + (viewport?.height || window.innerHeight);
+    const rect = target.getBoundingClientRect();
+    if (rect.top >= viewTop + 12 && rect.bottom <= viewBottom - 12) return;
+    target.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }
+
+  document.addEventListener("compositionstart", () => { editableComposing = true; }, true);
+  document.addEventListener("compositionend", () => { editableComposing = false; }, true);
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest?.(editableSelector)) return;
+    editablePointerActive = true;
+    clearTimeout(editablePointerTimer);
+  }, true);
+  const releaseEditablePointer = () => {
+    clearTimeout(editablePointerTimer);
+    editablePointerTimer = setTimeout(() => { editablePointerActive = false; }, 250);
+  };
+  document.addEventListener("pointerup", releaseEditablePointer, true);
+  document.addEventListener("pointercancel", releaseEditablePointer, true);
+
   if (window.visualViewport) {
-    const syncKeyboardInset = () => {
+    const syncKeyboardInset = (reveal = false) => {
       const viewport = window.visualViewport;
       const inset = Math.max(
         0,
@@ -8000,18 +8085,13 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       document.documentElement.classList.toggle("numeric-keyboard",
         !!document.activeElement?.matches?.("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount]"));
       updateTimelineLine();
-      const active = document.activeElement;
-      // v89 数字键盘不浮（bu）：金额等数字输入不滚到中央，打字输入才上浮不被挡
-      if (active?.matches("input, textarea, [contenteditable='true']")
-        && !active.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount], .sheet-note, .calendar-modal input")) {
-        requestAnimationFrame(() =>
-          active.scrollIntoView({ behavior: "smooth", block: "center" }),
-        );
-      }
+      // 只在视口尺寸变化（键盘开合）时补滚；visualViewport scroll 是
+      // 用户自己在滚/拖选区，反滚会和手势打架。
+      if (reveal) requestAnimationFrame(() => revealEditable(document.activeElement));
     };
-    window.visualViewport.addEventListener("resize", syncKeyboardInset);
-    window.visualViewport.addEventListener("scroll", syncKeyboardInset);
-    syncKeyboardInset();
+    window.visualViewport.addEventListener("resize", () => syncKeyboardInset(true));
+    window.visualViewport.addEventListener("scroll", () => syncKeyboardInset(false));
+    syncKeyboardInset(false);
   }
 
   let lastTimelinePxPerHour = timelinePxPerHour();
@@ -8067,20 +8147,10 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 
   document.addEventListener("focusin", (event) => {
     const target = event.target;
-    if (
-      !target.matches(
-        "input:not([type='checkbox']):not([type='radio']):not([type='file']), textarea, [contenteditable='true']",
-      )
-    ) {
-      return;
-    }
-    if (target.matches("[inputmode='decimal'], [inputmode='numeric'], [data-entry-amount], .sheet-note, .calendar-modal input")) return;
-    const reveal = () =>
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-    requestAnimationFrame(reveal);
-    setTimeout(reveal, 180);
-    setTimeout(reveal, 360);
-    setTimeout(reveal, 520);
+    if (!target.matches(editableSelector)) return;
+    // 等键盘动画落定后各查一次是否被遮挡；已可见就不滚，不打断选区。
+    requestAnimationFrame(() => revealEditable(target));
+    setTimeout(() => revealEditable(target), 320);
   });
 
   document.addEventListener(
@@ -9799,11 +9869,36 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   let diaryPinch = null;
   let diaryCrossFrame = 0;
 
+  // v105: 手机相册有些文件 MIME 为空，accept 同时给 MIME 与扩展名；
+  // 文件框不用 display:none（部分 Android WebView 会因此打不开选择器）。
+  const IMAGE_ACCEPT =
+    "image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.gif,.avif,.heic,.heif";
+  const MAX_STATIC_IMAGE_BYTES = 20 * 1024 * 1024;
+  const MAX_ANIMATED_IMAGE_BYTES = 2.5 * 1024 * 1024;
+  const MAX_STORED_IMAGE_CHARS = 3.6 * 1024 * 1024;
+  let diaryToastTimer = 0;
   const mediaInput = document.createElement("input");
   mediaInput.type = "file";
-  mediaInput.accept = "image/*";
-  mediaInput.hidden = true;
+  mediaInput.accept = IMAGE_ACCEPT;
+  mediaInput.className = "diary-file-input";
+  mediaInput.setAttribute("aria-hidden", "true");
+  mediaInput.tabIndex = -1;
   document.body.append(mediaInput);
+
+  function showDiaryToast(message) {
+    let toast = document.querySelector(".diary-upload-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.className = "app-toast diary-upload-toast";
+      toast.setAttribute("role", "status");
+      toast.setAttribute("aria-live", "polite");
+      document.body.append(toast);
+    }
+    toast.textContent = message;
+    toast.classList.add("is-visible");
+    clearTimeout(diaryToastTimer);
+    diaryToastTimer = setTimeout(() => toast.classList.remove("is-visible"), 4200);
+  }
 
   function pad(value) {
     return String(value).padStart(2, "0");
@@ -9911,8 +10006,10 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
       const entry = state.entries[selectedDateKey];
       if (entry) entry.updatedAt = Date.now();
       localStorage.setItem(DIARY_KEY, JSON.stringify(state));
+      return true;
     } catch (error) {
-      // 本地存储不可用时仍保证当前页面文字可编辑。
+      // 本地存储不可用时仍保证当前页面文字可编辑；图片调用方据此回滚并提示。
+      return false;
     }
   }
 
@@ -10103,6 +10200,8 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
         const image = document.createElement("img");
         image.src = src;
         image.alt = "";
+        image.decoding = "async";
+        image.draggable = false;
         return image;
       }),
     );
@@ -10248,39 +10347,180 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     mediaTarget = null;
     mediaInput.value = "";
     if (!file || !key) return;
-    const source = await compressImage(file);
-    if (!source) return;
-    const entry = getEntry();
-    entry.media[key].push(source.src);
-    entry.updatedAt = Date.now();
-    saveState();
-    renderMedia(key);
+    await addMediaImage(key, file);
   });
 
-  async function compressImage(file) {
-    if (!file?.type.startsWith("image/")) return null;
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 800 / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const ratio = bitmap.width / Math.max(1, bitmap.height);
-    bitmap.close?.();
-    return { src: canvas.toDataURL("image/jpeg", 0.8), ratio };
+  function imageKind(file) {
+    const name = String(file?.name || "").toLowerCase();
+    const ext = name.match(/\.([a-z0-9]+)$/)?.[1] || "";
+    const byExt = {
+      jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png",
+      webp: "image/webp", gif: "image/gif", avif: "image/avif",
+      heic: "image/heic", heif: "image/heif",
+    };
+    const mime = String(file?.type || "").toLowerCase() || byExt[ext] || "";
+    return { ext, mime, supported: Object.values(byExt).includes(mime) };
+  }
+
+  function formatBytes(bytes) {
+    return bytes >= 1024 * 1024
+      ? `${(bytes / 1024 / 1024).toFixed(1)}MB`
+      : `${Math.max(1, Math.round(bytes / 1024))}KB`;
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("图片读取失败，文件可能已移动或权限失效，请重新选择。"));
+      reader.onabort = () => reject(new Error("图片读取被中断，请重新选择。"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function decodeImage(file) {
+    if ("createImageBitmap" in window) {
+      try {
+        const bitmap = await createImageBitmap(file);
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          close: () => bitmap.close?.(),
+        };
+      } catch (error) {
+        // 部分手机 WebView 的 createImageBitmap 不认 HEIC/AVIF，继续走 <img> 解码。
+      }
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.decoding = "async";
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = url;
+      });
+      return {
+        source: image,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        close: () => URL.revokeObjectURL(url),
+      };
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+  }
+
+  async function isAnimatedImage(file, kind) {
+    if (kind.mime === "image/gif") return true;
+    if (kind.mime !== "image/webp" && kind.mime !== "image/png") return false;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const marker = kind.mime === "image/webp" ? "ANIM" : "acTL";
+      const limit = Math.min(bytes.length - 3, 1024 * 1024);
+      for (let i = 0; i < limit; i += 1) {
+        if (
+          bytes[i] === marker.charCodeAt(0) &&
+          bytes[i + 1] === marker.charCodeAt(1) &&
+          bytes[i + 2] === marker.charCodeAt(2) &&
+          bytes[i + 3] === marker.charCodeAt(3)
+        ) return true;
+      }
+    } catch (error) {
+      throw new Error("图片读取失败，文件可能已移动或权限失效，请重新选择。");
+    }
+    return false;
+  }
+
+  // v105: GIF/动态 WebP/APNG 保留原图直存，绝不经 Canvas 变静态；
+  // 静态图才压缩。日记没有服务器上传，失败只分格式/大小/读取/本机存储四类。
+  async function processImageFile(file) {
+    if (!file) throw new Error("没有读到图片，请重新选择。");
+    const kind = imageKind(file);
+    if (!kind.supported) {
+      throw new Error("格式不支持：请选择 JPG、PNG、WebP、GIF、AVIF 或 HEIC 图片。");
+    }
+    const animated = await isAnimatedImage(file, kind);
+    const limit = animated ? MAX_ANIMATED_IMAGE_BYTES : MAX_STATIC_IMAGE_BYTES;
+    if (file.size > limit) {
+      throw new Error(
+        animated
+          ? `动图太大了（${formatBytes(file.size)}），请选 ${formatBytes(limit)} 以内的动图。`
+          : `图片太大了（${formatBytes(file.size)}），请选 ${formatBytes(limit)} 以内的图片。`,
+      );
+    }
+    let decoded;
+    try {
+      decoded = await decodeImage(file);
+    } catch (error) {
+      throw new Error(
+        kind.mime === "image/heic" || kind.mime === "image/heif"
+          ? "这台手机暂时解不了 HEIC，请在相册里转成 JPG 后再选。"
+          : "这张图片解码失败，格式可能不受支持，请换 JPG、PNG、WebP 或 GIF。",
+      );
+    }
+    try {
+      const ratio = decoded.width / Math.max(1, decoded.height);
+      if (animated) {
+        const src = await readFileAsDataUrl(file);
+        if (src.length > MAX_STORED_IMAGE_CHARS) {
+          throw new Error("动图太大了，本机日记存不下，请选更小的动图。");
+        }
+        return { src, ratio, animated: true };
+      }
+      const scale = Math.min(1, 800 / Math.max(decoded.width, decoded.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(decoded.width * scale));
+      canvas.height = Math.max(1, Math.round(decoded.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("图片处理失败，请换一张再试。");
+      const keepAlpha = kind.mime !== "image/jpeg";
+      if (!keepAlpha) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+      let src = keepAlpha
+        ? canvas.toDataURL("image/webp", 0.85)
+        : canvas.toDataURL("image/jpeg", 0.8);
+      if (keepAlpha && !src.startsWith("data:image/webp")) {
+        src = canvas.toDataURL("image/png");
+      }
+      if (src.length > MAX_STORED_IMAGE_CHARS) {
+        throw new Error("图片压缩后仍太大，本机日记存不下，请选更小的图片。");
+      }
+      return { src, ratio, animated: false };
+    } finally {
+      decoded.close?.();
+    }
+  }
+
+  async function addMediaImage(key, file) {
+    let image;
+    try {
+      image = await processImageFile(file);
+    } catch (error) {
+      showDiaryToast(error.message || "图片添加失败，请重新选择。");
+      return false;
+    }
+    const entry = getEntry();
+    const before = [...entry.media[key]];
+    entry.media[key].push(image.src);
+    entry.updatedAt = Date.now();
+    if (!saveState()) {
+      entry.media[key] = before;
+      showDiaryToast("本机存储空间不足，图片没存下。删掉几张旧图后再试。");
+      renderMedia(key);
+      return false;
+    }
+    renderMedia(key);
+    return true;
   }
 
   async function addPastedImage(key, file) {
-    const source = await compressImage(file);
-    if (!source) return;
-    const entry = getEntry();
-    entry.media[key].push(source.src);
-    entry.updatedAt = Date.now();
-    saveState();
-    renderMedia(key);
+    return addMediaImage(key, file);
   }
 
   /* ---------- 图片贴纸（bu 2026-12-26：日记上传图片像贴纸一样） ----------
@@ -10288,38 +10528,62 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
      拖动移动，选中后右下角手柄拖动缩放+旋转，双指捏合也可，左上角删除。 */
   const stickerInput = document.createElement("input");
   stickerInput.type = "file";
-  stickerInput.accept = "image/*";
+  stickerInput.accept = IMAGE_ACCEPT;
   stickerInput.multiple = true;
-  stickerInput.hidden = true;
+  stickerInput.className = "diary-file-input";
+  stickerInput.setAttribute("aria-hidden", "true");
+  stickerInput.tabIndex = -1;
   document.body.append(stickerInput);
   let selectedStickerId = null;
   const stickerPointers = new Map();
   let stickerGesture = null;
 
   stickerInput.addEventListener("change", async () => {
-    const files = [...(stickerInput.files || [])].filter((f) => f.type.startsWith("image/"));
+    const files = [...(stickerInput.files || [])];
     stickerInput.value = "";
-    for (const file of files.slice(0, 4)) {
-      const image = await compressImage(file);
-      if (!image) continue;
-      const entry = getEntry();
-      if (entry.stickers.length >= 12) break;
-      const n = entry.stickers.length;
-      const sticker = {
-        id: `st-${Date.now()}-${n}`,
-        src: image.src,
-        x: 54 + (n % 3) * 5,
-        y: 68 + (n % 3) * 6,
-        w: 34,
-        ratio: image.ratio,
-        rot: [-4, 3, -2, 4][n % 4],
-      };
-      entry.stickers.push(sticker);
-      selectedStickerId = sticker.id;
+    if (!files.length) return;
+    const entry = getEntry();
+    const before = [...entry.stickers];
+    const beforeSelected = selectedStickerId;
+    const room = Math.max(0, 12 - entry.stickers.length);
+    const chosen = files.slice(0, Math.min(4, room));
+    const failures = [];
+    let added = 0;
+    for (const file of chosen) {
+      try {
+        const image = await processImageFile(file);
+        const n = entry.stickers.length;
+        const sticker = {
+          id: `st-${Date.now()}-${n}-${added}`,
+          src: image.src,
+          x: 54 + (n % 3) * 5,
+          y: 68 + (n % 3) * 6,
+          w: 34,
+          ratio: image.ratio,
+          rot: [-4, 3, -2, 4][n % 4],
+        };
+        entry.stickers.push(sticker);
+        selectedStickerId = sticker.id;
+        added += 1;
+      } catch (error) {
+        failures.push(error.message || "图片添加失败。");
+      }
     }
-    getEntry().updatedAt = Date.now();
-    saveState();
-    renderStickers();
+    if (added) {
+      entry.updatedAt = Date.now();
+      if (!saveState()) {
+        entry.stickers = before;
+        selectedStickerId = beforeSelected;
+        showDiaryToast("本机存储空间不足，图片没存下。删掉几张旧图后再试。");
+        renderStickers();
+        return;
+      }
+      renderStickers();
+    }
+    if (files.length > 4) failures.push("一次最多选 4 张，多出的没添加。");
+    if (room === 0) failures.push("贴纸已经满 12 张，先删掉一张再添加。");
+    else if (files.length > room && room < 4) failures.push(`贴纸最多 12 张，只添加了前 ${room} 张。`);
+    if (failures.length) showDiaryToast([...new Set(failures)].join(" "));
   });
 
   function renderStickers() {
@@ -10563,9 +10827,9 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
   diaryWorkspace.addEventListener("paste", (event) => {
     const textarea = event.target.closest("[data-diary-text]");
     if (!textarea) return;
-    const imageFile = [...(event.clipboardData?.items || [])].find((item) =>
-      item.type.startsWith("image/"),
-    )?.getAsFile();
+    const imageFile = [...(event.clipboardData?.items || [])]
+      .find((item) => item.kind === "file")
+      ?.getAsFile();
     if (!imageFile) {
       const plain = event.clipboardData?.getData("text/plain");
       if (plain) {
@@ -10584,9 +10848,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
 
   diaryWorkspace.addEventListener("drop", (event) => {
     const quadrant = event.target.closest(".diary-quadrant");
-    const file = [...(event.dataTransfer?.files || [])].find((item) =>
-      item.type.startsWith("image/"),
-    );
+    const file = event.dataTransfer?.files?.[0];
     if (!quadrant || !file) return;
     event.preventDefault();
     addPastedImage(quadrant.dataset.quadrant, file);
@@ -11435,9 +11697,73 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     try {
       state.updatedAt = Date.now();
       localStorage.setItem(LEDGER_KEY, JSON.stringify(state));
+      return true;
     } catch (error) {
       // 当前页面仍保留可用状态。
+      return false;
     }
+  }
+
+  // v105: 流水立即删除 + 底部 5 秒撤销。连续删除时每条各有撤销，
+  // 最多叠 3 条，互不覆盖；撤销只恢复这一条并清掉它的删除墓碑。
+  function showLedgerUndo(record, hadTombstone) {
+    let stack = document.querySelector(".ledger-undo-stack");
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.className = "ledger-undo-stack";
+      document.body.append(stack);
+    }
+    while (stack.children.length >= 3) stack.firstElementChild.remove();
+    const toast = document.createElement("div");
+    toast.className = "app-toast ledger-undo-toast is-visible";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    const label = document.createElement("span");
+    const name = record.note && record.note !== record.category ? record.note : record.category;
+    label.textContent = `已删除 ${name} ${money(record.amount)}`;
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.textContent = "撤销";
+    undo.setAttribute("aria-label", `撤销删除 ${name}`);
+    toast.append(label, undo);
+    stack.append(toast);
+    let timer = 0;
+    const dismiss = () => {
+      clearTimeout(timer);
+      toast.remove();
+      if (!stack.children.length) stack.remove();
+    };
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(dismiss, 5000);
+    };
+    toast.addEventListener("mouseenter", () => clearTimeout(timer));
+    toast.addEventListener("mouseleave", arm);
+    toast.addEventListener("focusin", () => clearTimeout(timer));
+    toast.addEventListener("focusout", arm);
+    undo.addEventListener("click", () => {
+      if (!state.transactions.some((item) => item.id === record.id)) {
+        state.transactions.push({ ...record });
+      }
+      if (!hadTombstone) delete state.deletedTransactions[record.id];
+      saveState();
+      dismiss();
+      render();
+    });
+    arm();
+  }
+
+  function deleteRecordNow(id) {
+    const record = state.transactions.find((item) => item.id === id);
+    if (!record) return;
+    const hadTombstone = Object.hasOwn(state.deletedTransactions, id);
+    state.transactions = state.transactions.filter((item) => item.id !== id);
+    state.deletedTransactions[id] = Date.now();
+    saveState();
+    editingTransactionId = null;
+    creatingEntry = false;
+    render();
+    showLedgerUndo(record, hadTombstone);
   }
 
   function money(value) {
@@ -12007,13 +12333,7 @@ html,body{background-color:#eef6e4;background-image:var(--caigou-grid);backgroun
     }
     const deleteRecordButton = event.target.closest("[data-delete-record]");
     if (deleteRecordButton) {
-      if (!confirm("删除这条流水？")) return;
-      const id = deleteRecordButton.dataset.deleteRecord;
-      state.transactions = state.transactions.filter((item) => item.id !== id);
-      state.deletedTransactions[id] = Date.now();
-      saveState();
-      editingTransactionId = null;
-      render();
+      deleteRecordNow(deleteRecordButton.dataset.deleteRecord);
       return;
     }
     if (event.target.closest("[data-cancel-record]")) {
